@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+  <meta charset="utf-8">
+  <title>Звіт запуску {{ run.id }} — {{ book.title }}</title>
+  <style>
+    body { font-family: system-ui, -apple-system, sans-serif; margin: 2rem auto; max-width: 1120px; color: #1e293b; line-height: 1.5; padding: 0 1rem; }
+    h1, h2, h3 { color: #0f172a; }
+    table { border-collapse: collapse; width: 100%; margin: 1rem 0; font-size: 0.92rem; }
+    th, td { border: 1px solid #cbd5e1; padding: 0.45rem 0.65rem; text-align: left; vertical-align: top; }
+    th { background: #f1f5f9; }
+    .meta { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 0.75rem; background: #f8fafc; padding: 1rem; border: 1px solid #e2e8f0; border-radius: 8px; }
+    .badge { display: inline-block; padding: 0.1rem 0.45rem; border-radius: 4px; font-size: 0.8rem; background: #e2e8f0; }
+    .badge.done { background: #dcfce7; color: #166534; }
+    .badge.failed { background: #fee2e2; color: #991b1b; }
+    .badge.rejected { background: #fef3c7; color: #92400e; }
+    #cy { width: 100%; height: 480px; border: 1px solid #cbd5e1; border-radius: 8px; background: #ffffff; margin: 0.75rem 0; }
+    .sphere-card { border: 1px solid #e2e8f0; border-radius: 8px; padding: 0.85rem 1rem; margin: 0.75rem 0; }
+    blockquote { margin: 0.3rem 0; padding-left: 0.75rem; border-left: 3px solid #94a3b8; color: #475569; font-style: italic; }
+    code { background: #f1f5f9; padding: 0.1rem 0.3rem; border-radius: 3px; }
+  </style>
+</head>
+<body>
+  <h1>Звіт конвеєра: {{ book.title }}</h1>
+
+  <section class="meta">
+    <div><strong>Запуск:</strong> <code>{{ run.id }}</code></div>
+    <div><strong>Статус:</strong> <span class="badge {{ run.status }}">{{ run.status }}</span></div>
+    <div><strong>Хеш конфігу:</strong> <code>{{ run.config_hash[:12] }}</code></div>
+    <div><strong>Мова книги:</strong> {{ book.language }}</div>
+    <div><strong>Стратегія дерева:</strong> {{ tree_strategy }}</div>
+    <div><strong>Сфер у графі:</strong> {{ spheres|length }}</div>
+  </section>
+
+  <h2>Статуси кроків</h2>
+  <table>
+    <thead><tr><th>Крок</th><th>Статус</th><th>Статистика</th><th>Помилка</th></tr></thead>
+    <tbody>
+      {% for name, info in steps.items() %}
+      <tr>
+        <td><code>{{ name }}</code></td>
+        <td><span class="badge {{ info.status }}">{{ info.status }}</span></td>
+        <td><code>{{ info.stats }}</code></td>
+        <td>{{ info.error or "" }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+
+  <h2>Граф передумов</h2>
+  <label><input type="checkbox" id="toggle-transitive"> Показувати транзитивні ребра (пунктиром)</label>
+  <div id="cy"></div>
+  <script type="application/json" id="graph">{{ graph_json | safe }}</script>
+
+  <h2>Дерево документа</h2>
+  <ul>
+    {% for n in doc_nodes %}
+    <li style="margin-left: {{ n.level * 1.2 }}rem">
+      <strong>{{ n.title }}</strong> (стор. {{ n.page_start }}–{{ n.page_end }})
+      {% if n.summary %}<br><small>{{ n.summary }}</small>{% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+
+  <h2>Сфери та одиниці знання</h2>
+  {% for sp in spheres %}
+  <div class="sphere-card">
+    <h3>{{ sp.book_order + 1 }}. {{ sp.name }} <small>({{ sp.unit_count }} ОЗ, ~{{ sp.words }} слів)</small></h3>
+    <p>{{ sp.description }}</p>
+    <ul>
+      {% for u in sp.units %}
+      <li>
+        <span class="badge">{{ u.type }}</span> {{ u.text }} (стор. {{ u.page_start }}–{{ u.page_end }})
+        <blockquote>«{{ u.quote }}»</blockquote>
+      </li>
+      {% endfor %}
+    </ul>
+  </div>
+  {% endfor %}
+
+  <h2>Розірвані цикли</h2>
+  {% if cycle_events %}
+  <ul>
+    {% for ev in cycle_events %}
+    <li>Цикл: {{ ev.payload.cycle | join(" → ") }} — видалено <code>{{ ev.payload.removed.src }}</code> → <code>{{ ev.payload.removed.dst }}</code> (p={{ ev.payload.removed.p }})</li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p>Циклів не виявлено.</p>
+  {% endif %}
+
+  <h2>Відхилені ОЗ та ребра</h2>
+  {% if rejected_units or rejected_edges %}
+  <table>
+    <thead><tr><th>Тип</th><th>Об'єкт</th><th>Причина</th><th>p</th></tr></thead>
+    <tbody>
+      {% for u in rejected_units %}
+      <tr>
+        <td>ОЗ ({{ u.type }})</td>
+        <td>{{ u.text }}</td>
+        <td><span class="badge rejected">{{ u.status_reason }}</span></td>
+        <td>{{ u.p if u.p is not none else "—" }}</td>
+      </tr>
+      {% endfor %}
+      {% for e in rejected_edges %}
+      <tr>
+        <td>Ребро передумови</td>
+        <td>{{ sphere_name_by_id.get(e.src_id, e.src_id) }} → {{ sphere_name_by_id.get(e.dst_id, e.dst_id) }}</td>
+        <td><span class="badge rejected">{{ e.status_reason }}</span></td>
+        <td>{{ e.p if e.p is not none else "—" }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p>Відхилених записів немає.</p>
+  {% endif %}
+
+  <h2>Асоціативні ребра</h2>
+  {% if assocs %}
+  <table>
+    <thead><tr><th>Сфера A</th><th>Тип</th><th>Сфера B</th><th>p</th></tr></thead>
+    <tbody>
+      {% for a in assocs %}
+      <tr>
+        <td>{{ sphere_name_by_id.get(a.src_id, a.src_id) }}</td>
+        <td><code>{{ a.type }}</code></td>
+        <td>{{ sphere_name_by_id.get(a.dst_id, a.dst_id) }}</td>
+        <td>{{ "%.2f"|format(a.p) if a.p is not none else "—" }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p>Асоціативних ребер немає.</p>
+  {% endif %}
+
+  {% if entities %}
+  <section id="entities">
+  <h2>Сутності</h2>
+  <table>
+    <tbody>
+      <tr><th>Сутностей</th><td>{{ entities.count }}</td></tr>
+      <tr><th>Частка generic</th><td>{{ "%.1f"|format(entities.generic_share) }}%</td></tr>
+      <tr><th>Згадок на ОЗ</th><td>{{ "%.2f"|format(entities.mentions_per_unit) }}</td></tr>
+      <tr><th>ОЗ зі згадками</th><td>{{ "%.1f"|format(entities.units_with_share) }}%</td></tr>
+      <tr><th>Зв'язків precedes</th><td>{{ entities.precedes }}</td></tr>
+    </tbody>
+  </table>
+  <h3>Найчастіші сутності (без generic)</h3>
+  {% if entities.top %}
+  <ol>
+    {% for e in entities.top %}
+    <li class="entity">{{ e.name }} <small>({{ e.kind }}, {{ e.n_units }} ОЗ)</small></li>
+    {% endfor %}
+  </ol>
+  {% else %}
+  <p>Усі сутності — generic.</p>
+  {% endif %}
+  </section>
+  {% endif %}
+
+  <h2>Вартість і токени за кроками</h2>
+  <table>
+    <thead><tr><th>Крок</th><th>Виклики</th><th>Кеш</th><th>Вхідні токени</th><th>Вихідні токени</th><th>Вартість (USD)</th></tr></thead>
+    <tbody>
+      {% for r in cost_rows %}
+      <tr>
+        <td><code>{{ r.step }}</code></td>
+        <td>{{ r.calls }}</td>
+        <td>{{ r.cached }}</td>
+        <td>{{ r.input_tokens }}</td>
+        <td>{{ r.output_tokens }}</td>
+        <td>${{ "%.6f"|format(r.cost_usd) }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+    <tfoot>
+      <tr>
+        <th>Разом</th>
+        <th>{{ total_calls }}</th>
+        <th>{{ "%.1f"|format(cache_rate) }}%</th>
+        <th>—</th>
+        <th>—</th>
+        <th>${{ "%.6f"|format(total_cost) }}</th>
+      </tr>
+    </tfoot>
+  </table>
+
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/cytoscape/3.30.4/cytoscape.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/dagre/0.8.5/dagre.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/cytoscape-dagre/2.5.0/cytoscape-dagre.min.js"></script>
+  <script>
+    (function () {
+      const raw = document.getElementById("graph");
+      if (!raw || typeof cytoscape === "undefined") return;
+      const data = JSON.parse(raw.textContent);
+      const elements = [
+        ...data.nodes.map(n => ({ data: { id: n.id, label: n.name } })),
+        ...data.edges.map((e, i) => ({
+          data: { id: "e" + i, source: e.source, target: e.target, hidden: e.hidden }
+        }))
+      ];
+      const cy = cytoscape({
+        container: document.getElementById("cy"),
+        elements,
+        style: [
+          { selector: "node", style: { label: "data(label)", "background-color": "#2563eb", color: "#0f172a", "font-size": 11, "text-wrap": "wrap", "text-max-width": 120 } },
+          { selector: "edge", style: { "curve-style": "bezier", "target-arrow-shape": "triangle", "line-color": "#64748b", "target-arrow-color": "#64748b", width: 2 } },
+          { selector: "edge[?hidden]", style: { "line-style": "dashed", "line-color": "#cbd5e1", "target-arrow-color": "#cbd5e1", display: "none" } }
+        ],
+        layout: { name: "dagre", rankDir: "TB" }
+      });
+      const toggle = document.getElementById("toggle-transitive");
+      if (toggle) {
+        toggle.addEventListener("change", () => {
+          cy.edges("[?hidden]").style("display", toggle.checked ? "element" : "none");
+        });
+      }
+    })();
+  </script>
+</body>
+</html>

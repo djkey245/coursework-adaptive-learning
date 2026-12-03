@@ -1,0 +1,54 @@
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+
+# Environments & secrets
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Node / Vue
+node_modules/
+dist/
+.vite/
+*.local
+
+# PHP / Laravel
+vendor/
+storage/*.key
+bootstrap/cache/*.php
+
+# IDE / editors
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# Office temporary lock files
+~$*.docx
+~$*.xlsx
+~$*.pptx
+
+# Книги датасетів: не комітимо (розмір, авторське право куплених). Джерело й sha256 — у SOURCE.md
+research/datasets/*/source.*
+.worktrees/
+
+# Laravel API
+apps/api/.env
+apps/api/vendor
+apps/api/storage/*.key
+
+# Агентні робочі каталоги
+.claude/worktrees/
+.superpowers/

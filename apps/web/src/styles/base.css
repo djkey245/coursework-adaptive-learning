@@ -1,0 +1,33 @@
+/* Базові стилі застосунку (у прототипі — body.e). */
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+html,
+body {
+  margin: 0;
+  height: 100%;
+}
+body {
+  font: 16px/1.5 var(--e-sans);
+  background: var(--e-paper);
+  color: var(--e-ink);
+  overflow: hidden;
+  accent-color: var(--e-acc);
+}
+#app {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+}
+button {
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+:focus-visible {
+  outline: 2px solid var(--e-acc);
+  outline-offset: 2px;
+}

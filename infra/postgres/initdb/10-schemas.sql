@@ -1,0 +1,44 @@
+-- Ролі al_knowledge і al_app створює 00-roles.sh (паролі зі змінних оточення).
+
+-- Тестова БД (основна 'al' створюється через POSTGRES_DB)
+CREATE DATABASE al_test OWNER postgres;
+
+-- Ініціалізація основної БД al
+\c al
+
+CREATE EXTENSION IF NOT EXISTS vector;
+CREATE EXTENSION IF NOT EXISTS pg_trgm;
+
+CREATE SCHEMA IF NOT EXISTS knowledge AUTHORIZATION al_knowledge;
+CREATE SCHEMA IF NOT EXISTS app AUTHORIZATION al_app;
+
+GRANT ALL PRIVILEGES ON DATABASE al TO al_knowledge;
+GRANT ALL PRIVILEGES ON SCHEMA knowledge TO al_knowledge;
+GRANT USAGE ON SCHEMA knowledge TO al_app;
+GRANT SELECT ON ALL TABLES IN SCHEMA knowledge TO al_app;
+ALTER DEFAULT PRIVILEGES FOR ROLE al_knowledge IN SCHEMA knowledge GRANT SELECT ON TABLES TO al_app;
+ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA knowledge GRANT SELECT ON TABLES TO al_app;
+
+GRANT ALL PRIVILEGES ON SCHEMA app TO al_app;
+GRANT USAGE ON SCHEMA app TO al_knowledge;
+ALTER DEFAULT PRIVILEGES FOR ROLE al_app IN SCHEMA app GRANT SELECT ON TABLES TO al_knowledge;
+
+-- Ініціалізація тестової БД al_test
+\c al_test
+
+CREATE EXTENSION IF NOT EXISTS vector;
+CREATE EXTENSION IF NOT EXISTS pg_trgm;
+
+CREATE SCHEMA IF NOT EXISTS knowledge AUTHORIZATION al_knowledge;
+CREATE SCHEMA IF NOT EXISTS app AUTHORIZATION al_app;
+
+GRANT ALL PRIVILEGES ON DATABASE al_test TO al_knowledge;
+GRANT ALL PRIVILEGES ON SCHEMA knowledge TO al_knowledge;
+GRANT USAGE ON SCHEMA knowledge TO al_app;
+GRANT SELECT ON ALL TABLES IN SCHEMA knowledge TO al_app;
+ALTER DEFAULT PRIVILEGES FOR ROLE al_knowledge IN SCHEMA knowledge GRANT SELECT ON TABLES TO al_app;
+ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA knowledge GRANT SELECT ON TABLES TO al_app;
+
+GRANT ALL PRIVILEGES ON SCHEMA app TO al_app;
+GRANT USAGE ON SCHEMA app TO al_knowledge;
+ALTER DEFAULT PRIVILEGES FOR ROLE al_app IN SCHEMA app GRANT SELECT ON TABLES TO al_knowledge;

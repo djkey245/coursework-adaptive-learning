@@ -1,0 +1,248 @@
+# Профіль для історії й гуманітарних книг: ядро плюс шар сутностей (ADR-0011)
+# і шлях за порядком книги (ADR-0012). Відрізняється від default.yaml лише
+# steps.entities.params.enabled: true і roadmap.ordering: book (ADR-0026).
+# Запуск: al build -c configs/humanities.yaml <книга>
+cache: true
+decision_backend: native
+concurrency: 16
+
+# Ліміт вхідних токенів за хвилину на проєкт Gemini (Tier 1). Спільний для всіх
+# паралельних обробок книг; при зміні тіру — оновити тут (Tier 2: 4 000 000).
+tpm_limits:
+  gemini-decision-1: 1000000
+
+limits:
+  max_pages: 400        # більші книги відхиляються до запуску
+  max_chars: 1000000    # для EPUB, де «сторінка» — розділ
+  max_cost_usd: 20.0
+
+roadmap:
+  # Шлях за порядком книги, а не за prerequisite (ADR-0012).
+  ordering: book
+  target_threshold: 0.5
+  max_stage_size: 6
+  words_per_minute: 180
+  study_factor: 1.5
+  minutes_per_unit: 2
+  mastery:
+    known_min_correct: 2
+    review_factor: 0.3
+    focus_factor: 1.5
+
+funnel:
+  max_questions: 10
+  max_regenerations: 2
+
+quiz:
+  batch_size: 4
+  prefetch_after: 3
+  seconds_per_question: 10
+  # 5 обов'язкових питань; додаткові (до 12 разом) — лише поки книга обробляється (ADR-0026).
+  min_questions: 5
+  max_questions: 12
+  max_section_chars: 4000
+  min_section_chars: 400
+
+# Прогноз часу обробки (ADR-0019, експеримент 18): апріорні коефіцієнти кроків — у коді
+# (`al.eta`), уточнюються медіанами останніх завершених запусків. Тут — лише batch-задача:
+# черга Google + пів інтервалу опитування воркера.
+eta:
+  batch_job_seconds: 150
+
+# Рівні генеративних моделей; кроки посилаються на рівень (`model: light`).
+# Ембединги й рішення — спецмоделі, задаються в кроках назвою.
+models:
+  light: gemini-3.1-flash-lite    # масова генерація: tree, extract, funnel_generate
+  soft: gemini-3.5-flash-lite     # тексти для учня: roadmap_render, edit_parse
+  middle: gemini-4-hydrogen
+  # high:
+  # weight:
+
+prices:
+  none:
+    input: 0.0
+    output: 0.0
+    batch_input: 0.0
+    batch_output: 0.0
+  gemini-3.5-flash-lite:
+    input: 0.30
+    output: 2.50
+    batch_input: 0.15
+    batch_output: 1.25
+  gemini-3.1-flash-lite:
+    input: 0.25
+    output: 1.50
+    batch_input: 0.125
+    batch_output: 0.75
+  gemini-decision-1:
+    input: 0.10
+    output: 0.0
+  gemini-4-hydrogen:
+    input: 1.50
+    output: 7.50
+    batch_input: 0.75
+    batch_output: 3.75
+  gemini-embedding-2:
+    input: 0.20
+    output: 0.0
+    batch_input: 0.10
+    batch_output: 0.0
+
+steps:
+  ingest:
+    model: none
+    mode: standard
+    params: {}
+  tree:
+    model: light
+    mode: batch
+    prompt: tree_summary@v1
+    thinking: minimal
+    params:
+      summaries: false
+      volume_words: 3000
+      # Без закладок PDF структуру будує light-модель з рядків-кандидатів (експеримент 09).
+      structure: true
+      structure_thinking: low
+  chunk_index:
+    model: gemini-embedding-2
+    mode: batch
+    params:
+      target_words: 350
+      dim: 1536
+  extract:
+    # light = 3.1 Flash-Lite: $0.25/$1.50 (Batch: $0.125/$0.75), експеримент 04, ADR-0005.
+    # 2.5 Flash-Lite дешевша, але доступна лише проєктам, що вже її використовували (404).
+    model: light
+    mode: batch
+    # v8 = v7 + правило повноти (експеримент 09, ADR-0009).
+    # v9 (ADR-0010: сутності разом з ОЗ) замінено ADR-0011: згадки витягає окремий крок.
+    prompt: extract@v8
+    thinking: minimal
+    params:
+      # Логічні вікна за деревом: розділ цілком, якщо ≤ max_pages сторінок, інакше —
+      # його підрозділи; малі сусідні підрозділи одного батька об'єднуються. На практиці
+      # вікно ≈ пункт чи підрозділ: 3.3–4.1 ОЗ на сторінку проти 0.75–0.83 при виклику
+      # на розділ (експеримент 09, ADR-0009). `level` діє лише без max_pages.
+      max_pages: 3
+      merge_windows: true
+      level: 1
+      # Цитата ОЗ — 1–4 сусідні речення в межах розділу, межі обирає модель.
+      # Примусовий мінімум 2 давав зайве речення у 3/4 випадків (експеримент 08, ч. 4).
+      quote_min_sentences: 1
+      quote_max_sentences: 4
+      quote_max_chars: 800
+  normalize:
+    model: gemini-decision-1
+    mode: standard
+    prompt: normalize@v1
+    params:
+      sim_threshold: 0.85
+      k: 8
+      p_threshold: 0.6
+  bind:
+    model: gemini-decision-1
+    mode: standard
+    params:
+      top_k: 2
+      p_min: 0.3
+      k_fallback: 20
+      only_unbound: true
+  edges:
+    model: gemini-decision-1
+    mode: batch
+    prompt: edge_verify@v1
+    params:
+      candidate_model: gemini-3.5-flash-lite
+      candidate_prompt: edge_candidates@v2
+      # false: кандидати лише детерміновані, без LLM-генератора (найдорожча частина кроку)
+      candidate_generator: false
+      catalog_k: 40
+      candidate_batch_size: 15
+      candidate_thinking: minimal
+      p_threshold: 0.6
+      k_llm: 5
+      k_embed: 8
+      k_prev_in_chapter: 3
+  validate:
+    model: none
+    params: {}
+  ground:
+    model: gemini-decision-1
+    prompt: ground@v1
+    params:
+      p_threshold: 0.5
+  # Сутності книги й `precedes` між фактами за датами (ADR-0010, експеримент 11).
+  # Крок сам виділяє згадки окремим викликом на вікно екстракції (ADR-0011); вмикається
+  # профілем `humanities.yaml`. Розділ необов'язковий: без нього крок пропускається.
+  entities:
+    # Витяг згадок: light-модель, batch (entities входить у BATCH_CAPABLE_STEPS).
+    model: light
+    mode: batch
+    thinking: minimal
+    prompt: entities@v2
+    params:
+      # Модель питань про злиття сутностей.
+      merge_model: gemini-decision-1
+      # merge_thinking: — thinking для decision-злиття (за замовчуванням немає)
+      # Профіль вмикає шар сутностей (ADR-0011).
+      enabled: true
+      # Сутність у > 5 % ОЗ — `generic`: зв'язків не дає.
+      max_share: 0.05
+      # Кандидати на злиття — сусіди за ембедингом назв (cos ≥ 0.85, до 3 на сутність),
+      # питання decision з контекстом до 3 ОЗ кожної сутності, прийнято при p ≥ 0.6.
+      embed_model: gemini-embedding-2
+      min_cos: 0.85
+      top: 3
+      p_threshold: 0.6
+      context_units: 3
+  associate:
+    model: gemini-decision-1
+    prompt: associate@v1
+    params:
+      k: 3
+      p_threshold: 0.5
+  # Навички книги: 5–12 груп сфер (спека B2 частина 2, §4.1). Читає лише сфери й дерево.
+  skills:
+    model: soft
+    prompt: skills@v2
+    thinking: low
+    params: {min: 5, max: 12, min_coverage: 0.6}
+  roadmap_targets:
+    model: gemini-decision-1
+    prompt: roadmap_targets@v1
+    params: {}
+  roadmap_render:
+    model: soft
+    prompt: roadmap_render@v2
+    thinking: low
+    params: {}
+  funnel_generate:
+    model: light
+    prompt: funnel_generate@v1
+    thinking: minimal
+    params: {}
+  funnel_verify:
+    model: gemini-decision-1
+    prompt: funnel_verify@v1
+    params: {}
+  edit_parse:
+    model: soft
+    prompt: edit_parse@v1
+    thinking: low
+    params: {}
+  quiz_sections:
+    model: light
+    prompt: quiz_sections@v1
+    thinking: minimal
+    params: {}
+  quiz_generate:
+    model: light
+    prompt: quiz_generate@v1
+    thinking: minimal
+    params: {}
+  topic_quiz:
+    model: light
+    prompt: topic_quiz@v1
+    thinking: minimal
+    params: {}

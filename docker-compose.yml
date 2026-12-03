@@ -1,0 +1,214 @@
+# Усе середовище Adaptive Learning: кожен сервіс — окремий контейнер.
+#
+#   cp .env.example .env    # заповнити секрети (див. docs/deploy.md)
+#   docker compose up -d --build
+#
+# Лише БД і пошта для локальної розробки без контейнерів застосунку:
+#   docker compose up -d postgres mailpit
+#
+# Для браузера назовні відкрито лише `web` (WEB_PORT): nginx з SPA, який проксує /api,
+# /sanctum, /broadcasting на Laravel і /app на Reverb (один origin). Порти API (APP_PORT) і
+# Reverb (REVERB_PUBLIC_PORT) лишаються для curl і майбутніх клієнтів; Postgres, Mailpit і
+# Python-сервіс прив'язані до 127.0.0.1 або доступні лише всередині мережі.
+
+x-knowledge: &knowledge
+  build: ./services/knowledge
+  image: adaptive-learning/knowledge:latest
+  restart: unless-stopped
+  environment: &knowledge-env
+    AL_DATABASE_URL: postgresql+psycopg://al_knowledge:${AL_KNOWLEDGE_DB_PASSWORD:-al_knowledge}@postgres:5432/al
+    AL_SERVICE_TOKEN: ${AL_SERVICE_TOKEN:-}
+    AL_WEBHOOK_URL: http://api:8000/api/internal/knowledge/webhook
+    AL_WEBHOOK_SECRET: ${AL_WEBHOOK_SECRET:-}
+    GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+    AL_LLM_MODE: ${AL_LLM_MODE:-live}
+    AL_VERTEX_API_KEY: ${AL_VERTEX_API_KEY:-}
+    AL_VERTEX_PROJECT: ${AL_VERTEX_PROJECT:-}
+    AL_VERTEX_LOCATION: ${AL_VERTEX_LOCATION:-global}
+    AL_DRY_RUN: ${AL_DRY_RUN:-0}
+  volumes:
+    - books:/data
+  depends_on:
+    knowledge-migrate:
+      condition: service_completed_successfully
+
+x-api: &api
+  build: ./apps/api
+  image: adaptive-learning/api:latest
+  restart: unless-stopped
+  environment: &api-env
+    APP_NAME: AdaptiveLearning
+    APP_ENV: ${APP_ENV:-production}
+    APP_DEBUG: ${APP_DEBUG:-false}
+    APP_KEY: ${APP_KEY:-}
+    APP_URL: ${APP_URL:-http://localhost:8000}
+    APP_LOCALE: uk
+    APP_FALLBACK_LOCALE: uk
+    LOG_CHANNEL: stderr
+    LOG_LEVEL: ${LOG_LEVEL:-info}
+    DB_CONNECTION: pgsql
+    DB_HOST: postgres
+    DB_PORT: 5432
+    DB_DATABASE: al
+    DB_USERNAME: al_app
+    DB_PASSWORD: ${AL_APP_DB_PASSWORD:-al_app}
+    DB_SEARCH_PATH: app
+    SESSION_DRIVER: database
+    SESSION_DOMAIN: ${SESSION_DOMAIN:-}
+    SESSION_SECURE_COOKIE: ${SESSION_SECURE_COOKIE:-false}
+    SANCTUM_STATEFUL_DOMAINS: ${SANCTUM_STATEFUL_DOMAINS:-localhost:${WEB_PORT:-8088},127.0.0.1:${WEB_PORT:-8088},localhost:5173,127.0.0.1:5173}
+    QUEUE_CONNECTION: database
+    CACHE_STORE: database
+    BROADCAST_CONNECTION: reverb
+    MAIL_MAILER: smtp
+    MAIL_HOST: ${MAIL_HOST:-mailpit}
+    MAIL_PORT: ${MAIL_PORT:-1025}
+    MAIL_USERNAME: ${MAIL_USERNAME:-}
+    MAIL_PASSWORD: ${MAIL_PASSWORD:-}
+    MAIL_SCHEME: ${MAIL_SCHEME:-}
+    MAIL_FROM_ADDRESS: ${MAIL_FROM_ADDRESS:-no-reply@localhost}
+    MAIL_FROM_NAME: AdaptiveLearning
+    AL_KNOWLEDGE_URL: http://knowledge:8100
+    AL_SERVICE_TOKEN: ${AL_SERVICE_TOKEN:-}
+    AL_WEBHOOK_SECRET: ${AL_WEBHOOK_SECRET:-}
+    AL_KNOWLEDGE_LLM_TIMEOUT: ${AL_KNOWLEDGE_LLM_TIMEOUT:-90}
+    REVERB_APP_ID: ${REVERB_APP_ID:-}
+    REVERB_APP_KEY: ${REVERB_APP_KEY:-}
+    REVERB_APP_SECRET: ${REVERB_APP_SECRET:-}
+    # Куди Laravel надсилає події (усередині мережі); клієнти під'єднуються до публічного порту.
+    REVERB_HOST: reverb
+    REVERB_PORT: 8080
+    REVERB_SCHEME: http
+    REVERB_SERVER_HOST: 0.0.0.0
+    REVERB_SERVER_PORT: 8080
+  depends_on:
+    api-migrate:
+      condition: service_completed_successfully
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg17
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${AL_PG_PORT:-5433}:5432"
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      POSTGRES_DB: al
+      AL_KNOWLEDGE_DB_PASSWORD: ${AL_KNOWLEDGE_DB_PASSWORD:-al_knowledge}
+      AL_APP_DB_PASSWORD: ${AL_APP_DB_PASSWORD:-al_app}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./infra/postgres/initdb:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d al"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  mailpit:
+    image: axllent/mailpit
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${AL_MAILPIT_SMTP_PORT:-1025}:1025" # SMTP
+      - "127.0.0.1:${AL_MAILPIT_UI_PORT:-8025}:8025" # веб-інтерфейс
+
+  # Python knowledge-сервіс -------------------------------------------------------------
+  knowledge-migrate:
+    <<: *knowledge
+    restart: "no"
+    command: ["alembic", "upgrade", "head"]
+    volumes: []
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  knowledge:
+    <<: *knowledge
+    command: ["al", "serve", "--host", "0.0.0.0", "--port", "8100"]
+    ports:
+      - "127.0.0.1:${AL_KNOWLEDGE_PORT:-8100}:8100"
+    healthcheck:
+      # /v1/health вимагає сервісний токен, тож перевіряємо, що порт приймає з'єднання.
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 8100), 3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+
+  knowledge-worker:
+    <<: *knowledge
+    command: ["al", "worker"]
+    stop_grace_period: 60s
+
+  # Laravel API -------------------------------------------------------------------------
+  api-migrate:
+    <<: *api
+    restart: "no"
+    command: ["php", "artisan", "migrate", "--force"]
+    healthcheck:
+      disable: true
+    depends_on:
+      postgres:
+        condition: service_healthy
+      knowledge-migrate:
+        condition: service_completed_successfully
+
+  api:
+    <<: *api
+    ports:
+      - "${APP_PORT:-8000}:8000"
+    healthcheck:
+      test: ["CMD", "php", "-r", "exit(@file_get_contents('http://127.0.0.1:8000/up') === false ? 1 : 0);"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+
+  queue:
+    <<: *api
+    command: ["php", "artisan", "queue:work", "--sleep=1", "--tries=3", "--max-time=3600"]
+    stop_grace_period: 30s
+    healthcheck:
+      disable: true # вбудована перевірка FrankenPHP стосується лише HTTP-сервера
+
+  # Окрема черга для питань тесту рівня: довгі LLM-виклики й очікування дерева не блокують broadcast.
+  queue-quiz:
+    <<: *api
+    command: ["php", "artisan", "queue:work", "--queue=quiz", "--sleep=1", "--tries=20", "--max-time=3600"]
+    stop_grace_period: 30s
+    healthcheck:
+      disable: true # вбудована перевірка FrankenPHP стосується лише HTTP-сервера
+
+  reverb:
+    <<: *api
+    command: ["php", "artisan", "reverb:start", "--host=0.0.0.0", "--port=8080"]
+    healthcheck:
+      test: ["CMD", "php", "-r", "exit(@fsockopen('127.0.0.1', 8080) ? 0 : 1);"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+    ports:
+      - "${REVERB_PUBLIC_PORT:-8080}:8080"
+
+  # SPA і один origin ------------------------------------------------------------------
+  web:
+    build: ./apps/web
+    image: adaptive-learning/web:latest
+    restart: unless-stopped
+    ports:
+      - "${WEB_PORT:-8088}:80"
+    environment:
+      REVERB_APP_KEY: ${REVERB_APP_KEY:-}
+    depends_on:
+      api:
+        condition: service_healthy
+      reverb:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1/healthz"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+
+volumes:
+  pgdata:
+  books:
