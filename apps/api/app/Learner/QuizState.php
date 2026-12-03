@@ -212,13 +212,15 @@ final class QuizState
      */
     public function room(bool $processing = true): int
     {
+        if (! $processing) {
+            return 0;
+        }
         $budget = $this->budget();
         if ($budget === null) {
             return self::BATCH_SIZE;
         }
-        $limit = $processing ? $budget : min($budget, (int) $this->required());
 
-        return max(0, $limit + $this->extended() - count($this->items()));
+        return max(0, $budget + $this->extended() - count($this->items()));
     }
 
     /** Чи пройдено обов'язкові питання: після цього тест можна завершити, коли книга готова. */

@@ -199,32 +199,47 @@ def load_graph(session: Session, run_id: UUID) -> GraphView:
 def _load_chapters(
     session: Session, run_id: UUID, spheres: dict[UUID, SphereInfo]
 ) -> dict[UUID, Chapter]:
-    """Для кожної сфери — розділ книги: предок її вузла дерева на рівні 1."""
+    """Для кожної сфери — розділ книги (рівень 1, або рівень 2, якщо на рівні 1 великі частини)."""
     rows = session.execute(
         select(DocNode.id, DocNode.parent_id, DocNode.level, DocNode.ordinal, DocNode.title).where(
             DocNode.run_id == run_id
         )
     ).all()
     nodes = {r.id: r for r in rows}
-    top: dict[UUID, Chapter | None] = {}
+    cache: dict[tuple[UUID, int], Chapter | None] = {}
 
-    def chapter_of(node_id: UUID) -> Chapter | None:
-        if node_id in top:
-            return top[node_id]
+    def ancestor_at(node_id: UUID, target_level: int) -> Chapter | None:
+        key = (node_id, target_level)
+        if key in cache:
+            return cache[key]
         cur, seen = nodes.get(node_id), set()
-        while cur is not None and cur.level > 1 and cur.id not in seen:
+        while cur is not None and cur.level > target_level and cur.id not in seen:
             seen.add(cur.id)
             cur = nodes.get(cur.parent_id) if cur.parent_id else None
         res = (
             Chapter(id=cur.id, ordinal=cur.ordinal, title=cur.title)
-            if cur is not None and cur.level == 1
+            if cur is not None and cur.level == target_level
             else None
         )
-        top[node_id] = res
+        cache[key] = res
         return res
 
-    result: dict[UUID, Chapter] = {}
-    for sid, info in spheres.items():
-        if info.doc_node_id is not None and (ch := chapter_of(info.doc_node_id)) is not None:
-            result[sid] = ch
-    return result
+    l1 = {
+        sid: ch
+        for sid, info in spheres.items()
+        if info.doc_node_id is not None and (ch := ancestor_at(info.doc_node_id, 1)) is not None
+    }
+    l2 = {
+        sid: ch
+        for sid, info in spheres.items()
+        if info.doc_node_id is not None and (ch := ancestor_at(info.doc_node_id, 2)) is not None
+    }
+    l1_ids = {ch.id for ch in l1.values()}
+    l2_ids = {ch.id for ch in l2.values()}
+    # Якщо на рівні 1 лише кілька великих частин («Часть I/II/III»), а на рівні 2 — глави,
+    # етапи роадмапу називаємо за главами, а не «Часть II · частина 1..6».
+    if 0 < len(l1_ids) <= 5 and len(l2_ids) >= len(l1_ids) * 2:
+        return {sid: l2.get(sid) or l1[sid] for sid in l1} | {
+            sid: ch for sid, ch in l2.items() if sid not in l1
+        }
+    return l1

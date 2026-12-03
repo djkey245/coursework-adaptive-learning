@@ -6,11 +6,16 @@ from al.ingest.model import Line, PageText, RawDocument
 from al.tree import build_tree
 from al.tree_llm import (
     Candidate,
+    ContentsPagesOut,
     HeadingOut,
+    ServiceNode,
+    ServiceNodesOut,
     TreeStructureOut,
     assemble,
+    contents_pages,
     contents_text,
     heading_candidates,
+    service_node_ids,
     structure_entries,
 )
 
@@ -83,13 +88,6 @@ def test_assemble_merges_lines_unspaces_and_drops_bad_ids() -> None:
         (3, "1. Обмін населенням між Польщею і УРСР", 2),
         (4, "2. Акція «Вісла»", 3),
     ]
-
-
-def test_contents_text_found_by_heading() -> None:
-    doc = _doc()
-    assert contents_text(doc) == ""
-    doc.pages.append(_page(4, [("ЗМІСТ", 12.0, True), ("§ 2 Депортації ..... 18", 10.7, False)]))
-    assert "§ 2 Депортації" in contents_text(doc)
 
 
 def test_build_tree_uses_llm_structure_without_bookmarks() -> None:
@@ -188,3 +186,83 @@ def test_assemble_splits_headings_the_model_glued_together() -> None:
         "Planning Phase",
         "1. Обмін населенням між Польщею і УРСР",
     ]
+
+
+def _contents_doc() -> RawDocument:
+    """Короткий зміст, повний на двох сторінках, далі текст; без слова «зміст» у назвах."""
+    toc_lines = [("Часть I. Механизм изменений", 12.0, True), ("23", 12.0, False)]
+    toc_lines += [("Глава 1. Изменения в коде", 12.0, False), ("25", 12.0, False)]
+    full = [(f"Раздел {i} про изменения", 12.0, False) for i in range(8)]
+    full = [x for row in full for x in (row, (str(30 + len(row[0])), 10.7, False))]
+    pages = [
+        _page(1, toc_lines),
+        _page(2, full),
+        _page(3, full),
+        _page(4, [("Часть I. Механизм изменений", 20.0, True)] + [(BODY, 10.7, False)] * 30),
+        _page(5, [("Глава 1. Изменения в коде", 16.0, True)] + [(BODY, 10.7, False)] * 30),
+    ]
+    return RawDocument(format="pdf", title="К", language="ru", pages=pages, toc=[])
+
+
+def _render(**v: str) -> str:
+    return v["pages"]
+
+
+def test_contents_pages_from_model_keep_only_shown_pages() -> None:
+    doc = _contents_doc()
+    seen: list[str] = []
+
+    def ask(prompt: str) -> ContentsPagesOut:
+        seen.append(prompt)
+        return ContentsPagesOut(pages=[3, 1, 2, 99])
+
+    assert contents_pages(doc, ask, _render) == [1, 2, 3]
+    assert "=== сторінка 1 ===" in seen[0] and "=== сторінка 5 ===" in seen[0]
+
+
+def test_contents_pages_extend_past_shown_window(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    """Зміст довший за показані перші сторінки: продовження береться за номерами сторінок."""
+    import al.tree_llm as t
+
+    monkeypatch.setattr(t, "CONTENTS_HEAD_PAGES", 2)
+    monkeypatch.setattr(t, "CONTENTS_TAIL_PAGES", 1)
+    doc = _contents_doc()
+    got = t.contents_pages(doc, lambda _p: ContentsPagesOut(pages=[1, 2]), _render)
+    assert got == [1, 2, 3]
+
+
+def test_contents_pages_empty_when_model_finds_none() -> None:
+    assert contents_pages(_contents_doc(), lambda _p: ContentsPagesOut(), _render) == []
+
+
+def test_candidates_skip_contents_pages() -> None:
+    doc = _contents_doc()
+    cands = heading_candidates(doc, _bounds(doc), {1, 2, 3})
+    assert [(c.page, c.text) for c in cands] == [
+        (4, "Часть I. Механизм изменений"),
+        (5, "Глава 1. Изменения в коде"),
+    ]
+
+
+def test_contents_text_joins_given_pages() -> None:
+    text = contents_text(_contents_doc(), [1, 2])
+    assert "Часть I. Механизм" in text and "Раздел 7" in text
+    assert BODY not in text
+
+
+def test_service_node_ids_from_model_keep_listed_only() -> None:
+    nodes = [
+        ServiceNode(0, 1, "Предисловие", 13, 14, "Эта книга о…"),
+        ServiceNode(1, 1, "Часть I", 23, 74, "Изменения в коде…"),
+        ServiceNode(2, 2, "Часть I › Глава 1", 25, 30, ""),
+    ]
+    seen: list[str] = []
+
+    def ask(prompt: str) -> ServiceNodesOut:
+        seen.append(prompt)
+        return ServiceNodesOut(ids=[0, 7])
+
+    assert service_node_ids(nodes, ask, lambda **v: v["nodes"]) == {0}
+    assert "0 | 1 | Предисловие | 13–14 | Эта книга о…" in seen[0]
+    assert "2 | 2 | Часть I › Глава 1 | 25–30 | " in seen[0]
+    assert service_node_ids([], ask, lambda **v: v["nodes"]) == set()

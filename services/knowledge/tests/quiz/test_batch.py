@@ -281,3 +281,40 @@ def test_history_toc_anchors_normalized_after_tree(db_session: Session, tmp_path
     make_batch(sections, "ціль", None, history, 4, gen, CFG)
     assert f"node:{ids['1.1 Масиви']} |" not in prompts[0]
     assert f"node:{ids['Розділ 2']} |" in prompts[0]
+
+
+def test_anchor_given_as_section_path_is_accepted() -> None:
+    """Модель часто повертає в `anchor` шлях розділу з заголовка фрагмента, а не якір."""
+    secs = [_sec(x, 1, True, LONG) for x in "ab"]
+
+    def write(prompt: str) -> BaseModel:
+        return QuizGenerateOut(
+            items=[_item(f" path {a} ", t.split(".")[0]) for a, t in FRAGMENT.findall(prompt)]
+        )
+
+    gen, _ = _gen(generate_h=write)
+    qs = make_batch(secs, "ціль", None, [], 2, gen, CFG)
+    assert [q.anchor for q in qs] == ["a", "b"]
+
+
+def test_bare_uuid_anchor_without_node_prefix_is_accepted() -> None:
+    """Модель іноді обрізає префікс `node:` в якорі й при виборі розділів, і при генерації."""
+    u1 = "11111111-1111-1111-1111-111111111111"
+    u2 = "22222222-2222-2222-2222-222222222222"
+    u3 = "33333333-3333-3333-3333-333333333333"
+    secs = [_sec(f"node:{u}", 1, True, LONG) for u in (u1, u2, u3)]
+
+    def pick(_prompt: str) -> BaseModel:
+        return QuizSectionsOut(anchors=[u3, u2])
+
+    def write(prompt: str) -> BaseModel:
+        return QuizGenerateOut(
+            items=[
+                _item(a.removeprefix("node:"), t.split(".")[0])
+                for a, t in FRAGMENT.findall(prompt)
+            ]
+        )
+
+    gen, _ = _gen(sections_h=pick, generate_h=write)
+    qs = make_batch(secs, "ціль", None, [], 2, gen, CFG)
+    assert [q.anchor for q in qs] == [f"node:{u3}", f"node:{u2}"]

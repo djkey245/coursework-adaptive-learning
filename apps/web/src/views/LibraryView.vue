@@ -154,6 +154,10 @@ onUnmounted(() => {
 .c-brand {
   font: 600 17px var(--e-serif);
   flex: 1;
+  white-space: nowrap;
+}
+.c-top .e-btn {
+  white-space: nowrap;
 }
 .c-user {
   color: var(--e-ink-2);
@@ -179,7 +183,7 @@ onUnmounted(() => {
 }
 .c-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr));
   gap: 16px;
 }
 .c-card {
@@ -196,6 +200,7 @@ onUnmounted(() => {
   border: 0;
   text-align: left;
   width: 100%;
+  min-width: 0;
 }
 .c-card:active {
   transform: scale(0.99);
@@ -205,7 +210,11 @@ onUnmounted(() => {
   min-width: 0;
 }
 .c-card b {
-  display: block;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
   font: 600 17px/1.3 var(--e-serif);
   margin-bottom: 10px;
 }
@@ -250,9 +259,16 @@ onUnmounted(() => {
   margin: 0 auto 20px;
   max-width: 44ch;
 }
+/* Вузький телефон: пошта й кнопка шапки не вміщаються; додати книгу можна карткою в сітці. */
+@media (max-width: 520px) {
+  .c-user,
+  .c-top [data-test='add'] {
+    display: none;
+  }
+}
 @media (max-width: 800px) {
   .c-hero {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     justify-items: start;
   }
 }

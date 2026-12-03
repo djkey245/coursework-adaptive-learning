@@ -410,6 +410,7 @@ export const useProject = defineStore('project', () => {
     retrySettle,
     savePrefs,
     submitGoal,
+    refreshQuiz,
     quizAnswer,
     quizMore,
     quizFinish,

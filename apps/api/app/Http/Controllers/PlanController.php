@@ -70,8 +70,13 @@ class PlanController extends Controller
                 // Відповіді лишаються свідченнями про учня; невідповідені питання були під стару ціль.
                 $quiz = QuizState::from($plan)->dropUnanswered();
                 if (! $quiz->finished()) {
-                    $quiz->setStatus($quiz->needsBatch(processing: $plan->project->book->status !== 'done') ? 'generating' : 'ready');
-                    $quizView = $quiz->publicView();
+                    $processing = $plan->project->book->status !== 'done';
+                    if (! $processing) {
+                        $quiz->setStatus('ready')->finish();
+                    } else {
+                        $quiz->setStatus($quiz->needsBatch(processing: true) ? 'generating' : 'ready');
+                        $quizView = $quiz->publicView();
+                    }
                 }
                 $plan->quiz = $quiz->toArray();
             }

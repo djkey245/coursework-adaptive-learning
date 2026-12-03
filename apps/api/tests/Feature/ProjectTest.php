@@ -87,6 +87,13 @@ it('upload_creates_project_and_book', function () {
     Http::assertSent(fn ($r) => collect($r->data())->contains(fn ($p) => ($p['name'] ?? null) === 'profile' && $p['contents'] === 'auto'));
 });
 
+it('upload_title_from_file_name_without_underscores', function () {
+    Http::fake(['*/v1/runs' => Http::response(createRunBody(), 201)]);
+
+    upload('Effektivnaja_rabota__s_kodom-2009.pdf')->assertCreated()
+        ->assertJsonPath('title', 'Effektivnaja rabota s kodom-2009');
+});
+
 it('upload_uses_explicit_title', function () {
     Http::fake(['*/v1/runs' => Http::response(createRunBody(), 201)]);
 

@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from al.config import load_config
 from al.db.models import Book, DocNode
 from al.pipeline import create_run
-from al.quiz.sources import load_sections, toc_anchor
+from al.quiz.sources import Section, load_sections, teaching_sections, toc_anchor
 
 
 def _make_pdf(path: Path, *, toc: bool = True) -> None:
@@ -101,3 +101,44 @@ def test_pdf_without_bookmarks_not_ready(db_session: Session, tmp_path: Path) ->
 def test_toc_anchor_stable() -> None:
     assert toc_anchor(2, "1.1  Масиви") == toc_anchor(2, "масиви")
     assert toc_anchor(2, "Масиви") != toc_anchor(3, "Масиви")
+
+
+def _s(title: str, level: int, leaf: bool = True, service: bool = False) -> Section:
+    return Section(f"a:{title}:{level}", title, title, level, leaf, lambda: "", service)
+
+
+def test_teaching_sections_drop_service_and_contents_copy() -> None:
+    """Службові (позначка моделі) — з підрозділами; копія зі змісту — лишається оригінал."""
+    secs = [
+        _s("Предисловие", 1, service=True),
+        _s("Часть I. Внутренний механизм", 1, leaf=False),
+        _s("Глава 1. Изменения", 2),
+        _s("Часть III. Методы", 1, leaf=False),
+        _s("Предметный указатель", 2),
+        _s("Об организации книги", 1, leaf=False, service=True),
+        _s("Как читать", 2),
+        _s("Часть I Внутренний механизм", 1, leaf=False),
+        _s("Глава 1 Изменения", 2, leaf=False),
+        _s("Упражнения", 3),
+        _s("Глава 2 Реакция", 2, leaf=False),
+        _s("Упражнения", 3),
+        _s("Часть III Методы", 1, leaf=False),
+        _s("Приложение Реорганизация кода", 1),
+        _s("Словарь специальных терминов", 1, service=True),
+        _s("Предметный указатель", 1, service=True),
+    ]
+    kept = [(s.title, s.level) for s in teaching_sections(secs)]
+    assert kept == [
+        ("Часть I Внутренний механизм", 1),
+        ("Глава 1 Изменения", 2),
+        ("Упражнения", 3),
+        ("Глава 2 Реакция", 2),
+        ("Упражнения", 3),
+        ("Часть III Методы", 1),
+        ("Приложение Реорганизация кода", 1),
+    ]
+
+
+def test_teaching_sections_keep_everything_if_all_filtered() -> None:
+    secs = [_s("Contents", 1, service=True), _s("Index", 1, service=True)]
+    assert teaching_sections(secs) == secs

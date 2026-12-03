@@ -145,20 +145,32 @@ it('job_empty_batch_without_open_questions_finishes_quiz', function () {
     Event::assertDispatched(QuizUpdated::class, fn ($e) => $e->view['finished'] === true);
 });
 
-it('done_book_dupe_batch_keeps_quiz_open_until_required', function () {
-    // Регресія: 4 питання, 2 відповіді, книга готова — room 1; Python повторив відкрите питання.
-    // Раніше тест завершувався після 2 відповідей із 5 обов'язкових.
+it('processing_dupe_batch_keeps_quiz_open_and_caps_by_room', function () {
+    // 4 питання, 2 відповіді, книга в обробці — room 2; Python повторив відкрите питання.
     $items = quizBatchItems(4, 2);
     Http::fake(['*/quiz/batch' => Http::response(['status' => 'ok', 'questions' => [pyQuestion(3), pyQuestion(9)]])]);
-    $p = learnerProject($this->user, ['goal' => 'Граф', 'quiz' => quizState($items, ['budget' => 12, 'required' => 5])], 'done');
+    $p = learnerProject($this->user, ['goal' => 'Граф', 'quiz' => quizState($items, ['budget' => 6, 'required' => 5])], 'running');
 
     runQuizJob($p->id);
 
-    // Запит із запасом на дублі (room 1 + 2 відкритих), дописано не більше room.
+    // Запит із запасом на дублі (room 2 + 2 відкритих), дописано унікальне питання.
     Http::assertSent(fn ($r) => $r['size'] === 3);
     $quiz = quizOf($p->id);
     expect($quiz['finished'])->toBeFalse()->and($quiz['items'])->toHaveCount(5)
         ->and($quiz['items'][4]['anchor'])->toBe(pyQuestion(9)['anchor']);
+});
+
+it('done_book_job_closes_generating_quiz_without_calling_python', function () {
+    Http::fake();
+    $items = quizBatchItems(3, 3);
+    $p = learnerProject($this->user, ['goal' => 'Граф', 'quiz' => quizState($items, ['status' => 'generating', 'budget' => 12, 'required' => 5])], 'done');
+
+    runQuizJob($p->id);
+
+    Http::assertNothingSent();
+    $quiz = quizOf($p->id);
+    expect($quiz['status'])->toBe('ready')->and($quiz['finished'])->toBeTrue();
+    Event::assertDispatched(QuizUpdated::class, fn ($e) => $e->view['finished'] === true);
 });
 
 it('job_many_not_ready_releases_do_not_fail_quiz', function () {
@@ -320,14 +332,28 @@ it('answer_stale_item_409', function () {
 
 it('goal_change_keeps_answered_drops_unanswered', function () {
     Http::fake(['*/targets' => Http::response(['targets' => [LS1], 'probs' => [], 'needs_clarification' => false])]);
-    $p = learnerProject($this->user, ['goal' => 'Стара', 'quiz' => quizState(quizBatchItems(4, 2))]);
+    $p = learnerProject($this->user, ['goal' => 'Стара', 'quiz' => quizState(quizBatchItems(4, 2))], 'running');
 
     $this->putJson("/api/v1/projects/{$p->id}/plan", ['goal' => 'Нова'])->assertOk();
 
     $plan = LearnerPlan::first();
     expect($plan->quiz['items'])->toHaveCount(2)->and($plan->quiz['status'])->toBe('generating')
-        ->and($plan->targets_stale)->toBeFalse()->and($plan->targets)->toBe([LS1]);
+        ->and($plan->targets_stale)->toBeTrue();
     Queue::assertPushedOn('quiz', GenerateQuizBatch::class);
+});
+
+it('goal_change_on_done_book_finishes_quiz_without_new_batch', function () {
+    Http::fake(['*/targets' => Http::response(['targets' => [LS1], 'probs' => [], 'needs_clarification' => false])]);
+    $p = learnerProject($this->user, ['goal' => 'Стара', 'quiz' => quizState(quizBatchItems(4, 2))], 'done');
+
+    $this->putJson("/api/v1/projects/{$p->id}/plan", ['goal' => 'Нова'])->assertOk();
+
+    $plan = LearnerPlan::first();
+    expect($plan->quiz['items'])->toHaveCount(2)
+        ->and($plan->quiz['status'])->toBe('ready')
+        ->and($plan->quiz['finished'])->toBeTrue()
+        ->and($plan->targets_stale)->toBeFalse()->and($plan->targets)->toBe([LS1]);
+    Queue::assertNothingPushed();
 });
 
 it('more_on_failed_run_409_and_answers_kept', function () {
@@ -358,7 +384,7 @@ it('more_on_failed_batch_with_live_run_retries_generation', function () {
 });
 
 it('show_idle_with_goal_orders_generation', function () {
-    $p = learnerProject($this->user, ['goal' => 'Граф', 'quiz' => null], 'done');
+    $p = learnerProject($this->user, ['goal' => 'Граф', 'quiz' => null], 'running');
 
     $this->getJson("/api/v1/projects/{$p->id}/quiz")
         ->assertOk()
@@ -371,6 +397,17 @@ it('show_idle_with_goal_orders_generation', function () {
     // Повторний GET не ставить задачу вдруге.
     $this->getJson("/api/v1/projects/{$p->id}/quiz")->assertOk();
     Queue::assertPushed(GenerateQuizBatch::class, 1);
+});
+
+it('show_idle_on_done_book_finishes_without_generation', function () {
+    $p = learnerProject($this->user, ['goal' => 'Граф', 'quiz' => null], 'done');
+
+    $this->getJson("/api/v1/projects/{$p->id}/quiz")
+        ->assertOk()
+        ->assertJsonPath('status', 'ready')
+        ->assertJsonPath('finished', true);
+
+    Queue::assertNothingPushed();
 });
 
 it('show_idle_without_goal_or_finished_does_nothing', function () {
@@ -427,14 +464,18 @@ it('processing_book_prefetches_extra_questions_up_to_budget', function () {
     Queue::assertPushedOn('quiz', GenerateQuizBatch::class);
 });
 
-it('done_book_still_fills_required_questions', function () {
+it('done_book_does_not_generate_more_questions_and_finishes_on_last', function () {
     $items = quizBatchItems(3);
     $state = quizState($items, ['budget' => 12, 'required' => 5]);
     $p = learnerProject($this->user, ['goal' => 'Граф', 'quiz' => $state], 'done');
 
     $this->postJson("/api/v1/projects/{$p->id}/quiz/answer", ['item_id' => $items[0]['id'], 'choice_index' => 2])
-        ->assertOk()->assertJsonPath('quiz.status', 'generating');
-    Queue::assertPushedOn('quiz', GenerateQuizBatch::class);
+        ->assertOk()->assertJsonPath('quiz.status', 'ready')->assertJsonPath('quiz.finished', false);
+    $this->postJson("/api/v1/projects/{$p->id}/quiz/answer", ['item_id' => $items[1]['id'], 'choice_index' => 2])
+        ->assertOk()->assertJsonPath('quiz.finished', false);
+    $this->postJson("/api/v1/projects/{$p->id}/quiz/answer", ['item_id' => $items[2]['id'], 'choice_index' => 2])
+        ->assertOk()->assertJsonPath('quiz.finished', true);
+    Queue::assertNothingPushed();
 });
 
 it('job_stores_required_from_first_batch', function () {

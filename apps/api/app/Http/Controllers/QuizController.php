@@ -28,13 +28,25 @@ class QuizController extends Controller
         $project = $this->find($request, $id);
         $plan = LearnerPlan::firstOrCreate(['project_id' => $project->id])->refresh();
 
-        // Самовідновлення: ціль є, а генерацію ніхто не замовив (ціль задано до цієї фічі) — замовляємо тут.
+        // Самовідновлення: ціль є, а генерацію ніхто не замовив — стартуємо поки книга в обробці;
+        // для вже готової книги тест без невідповідених питань одразу завершуємо.
         $state = QuizState::from($plan);
-        if ($state->status() === 'idle' && $plan->goal !== null && ! $state->finished()) {
-            $state = DB::transaction(function () use ($project) {
+        $done = $project->book->status === 'done';
+        $needsDoneClose = $done && $plan->goal !== null && ! $state->finished() && $state->unansweredCount() === 0
+            && in_array($state->status(), ['idle', 'generating', 'not_ready'], true);
+        $needsIdleStart = ! $done && $state->status() === 'idle' && $plan->goal !== null && ! $state->finished();
+        if ($needsDoneClose || $needsIdleStart) {
+            $state = DB::transaction(function () use ($project, $done) {
                 $plan = LearnerPlan::where('project_id', $project->id)->lockForUpdate()->firstOrFail();
                 $state = QuizState::from($plan);
-                if ($state->status() === 'idle' && $plan->goal !== null && ! $state->finished()) {
+                if ($done) {
+                    if ($plan->goal !== null && ! $state->finished() && $state->unansweredCount() === 0
+                        && in_array($state->status(), ['idle', 'generating', 'not_ready'], true)) {
+                        $state->setStatus('ready')->finish();
+                        $plan->quiz = $state->toArray();
+                        $plan->save();
+                    }
+                } elseif ($state->status() === 'idle' && $plan->goal !== null && ! $state->finished()) {
                     $this->orderBatch($state, $project);
                     $plan->quiz = $state->toArray();
                     $plan->save();
@@ -67,6 +79,10 @@ class QuizController extends Controller
             }
             $quote = collect($state->items())->firstWhere('id', $data['item_id'])['quote'];
             $this->orderBatch($state, $project);
+            // Книга вже оброблена й невідповідених питань не лишилося — завершуємо тест тими, що є.
+            if ($project->book->status === 'done' && $state->unansweredCount() === 0 && ! $state->finished()) {
+                $state->setStatus('ready')->finish();
+            }
             $plan->quiz = $state->toArray();
             $plan->invalidateRoadmap();
             $plan->save();

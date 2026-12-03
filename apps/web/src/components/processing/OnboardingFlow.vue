@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { ApiError } from '@/api/client'
 import type { QuizQuestion, SelfLevel } from '@/api/types'
 import GoalForm from '@/components/GoalForm.vue'
@@ -17,8 +17,6 @@ import SelfLevelCard from './SelfLevelCard.vue'
 const store = useProject()
 
 const ORDER: OnboardingStep[] = ['goal', 'pace', 'level', 'chapters', 'quiz']
-/** Обов'язкових питань за замовчуванням, поки сервер не назвав своє число (перший пакет ще готується). */
-const DEFAULT_REQUIRED = 5
 const projectId = computed(() => store.projectId ?? '')
 
 const goal = ref(getGoalDraft(projectId.value) ?? store.plan?.goal ?? '')
@@ -33,14 +31,8 @@ const step = computed(() => store.onboardingStep)
 /** Книгу ще обробляють: від цього залежать підказки про очікування. */
 const processing = computed(() => store.status !== 'done')
 const quiz = computed(() => store.quiz)
-/** Обов'язкові питання пройдено: лише після цього готова книга відкриває шлях (ADR-0026). */
-const requiredDone = computed(() => {
-  const q = quiz.value
-  if (!q) return true
-  return q.answered.length >= (q.required ?? q.budget ?? DEFAULT_REQUIRED)
-})
-/** Книгу оброблено й обов'язкові питання пройдено: додаткових більше не даємо. */
-const canLeave = computed(() => store.status === 'done' && requiredDone.value)
+/** Книгу оброблено: нових питань більше не добираємо, закінчуємо тими, що вже є. */
+const canLeave = computed(() => store.status === 'done')
 /**
  * Книгу оброблено на очах учня: після обов'язкових питань нових не даємо. Питання, що було на
  * екрані в цю мить, можна доповісти, а далі одразу шлях — без проміжного «Книга готова».
@@ -76,6 +68,28 @@ const gap = computed<'wait' | 'run-failed' | 'failed' | 'stub'>(() => {
   if (q.budget !== null && q.remaining_in_budget === 0 && !pending) return 'wait'
   return 'stub'
 })
+
+// Резервне опитування, поки учень чекає на «Добираю питання…» (якщо WebSocket-подія загубилася).
+let stubTimer: ReturnType<typeof setInterval> | null = null
+function stopStubPoll() {
+  if (stubTimer !== null) {
+    clearInterval(stubTimer)
+    stubTimer = null
+  }
+}
+watch(
+  () => step.value === 'quiz' && !displayed.value && gap.value === 'stub',
+  (waiting) => {
+    stopStubPoll()
+    if (waiting) {
+      stubTimer = setInterval(() => {
+        void store.refreshQuiz().catch(() => {})
+      }, 4000)
+    }
+  },
+  { immediate: true },
+)
+onBeforeUnmount(stopStubPoll)
 
 watch(
   wrapUp,
@@ -217,16 +231,6 @@ async function act(fn: () => Promise<void>) {
         @update:model-value="onGoal"
         @submit="submitGoal"
       />
-      <div class="ob-part">
-        <BaseQuestions
-          :project-id="projectId"
-          :plan="store.plan"
-          step="purpose"
-          :saving="prefsSaving"
-          :error="prefsError"
-          @save="savePrefs"
-        />
-      </div>
       <div class="ob-nav">
         <span class="sp" />
         <button
@@ -368,7 +372,14 @@ async function act(fn: () => Promise<void>) {
       </section>
 
       <section v-else class="ob-card" role="status" data-test="quiz-stub">
-        <p class="ob-sub">Добираю питання…</p>
+        <h2>Добираю питання…</h2>
+        <p class="ob-sub">
+          {{
+            quiz?.answered.length
+              ? 'Добираю наступне питання за вашими відповідями.'
+              : 'Читаю розділи книги, перше питання з’явиться за мить.'
+          }}
+        </p>
       </section>
 
       <p v-if="error" class="ob-err" role="alert">{{ error }}</p>

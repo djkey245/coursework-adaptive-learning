@@ -49,7 +49,9 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="kc" data-test="known-chapters">
-    <p v-if="chapters === null && !failed" class="kc-note" role="status">Читаю зміст книги…</p>
+    <p v-if="chapters === null && !failed" class="kc-note" role="status">
+      Читаю зміст книги… Можете трохи зачекати або пропустити цей крок.
+    </p>
     <p v-else-if="failed || chapters?.length === 0" class="kc-note">
       Зміст книги поки недоступний — цей крок можна пропустити.
     </p>
@@ -76,8 +78,8 @@ onBeforeUnmount(() => {
 }
 .kc-list {
   list-style: none;
-  margin: 0;
-  padding: 0;
+  margin: -4px;
+  padding: 4px;
   display: flex;
   flex-direction: column;
   gap: 8px;

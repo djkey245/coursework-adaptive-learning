@@ -18,6 +18,7 @@ from sqlalchemy import (
     MetaData,
     Text,
     UniqueConstraint,
+    false,
     func,
 )
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB, TSVECTOR, UUID
@@ -202,6 +203,11 @@ class DocNode(Base):
     char_end: Mapped[int] = mapped_column(Integer, nullable=False)
     path: Mapped[str] = mapped_column(Text, nullable=False)
     summary: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Службовий розділ (передмова, зміст, покажчик…): не навчальний матеріал. Ставить модель
+    # у кроці tree; позначка вузла переходить на всі його підрозділи.
+    is_service: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=false()
+    )
 
 
 class Chunk(Base):

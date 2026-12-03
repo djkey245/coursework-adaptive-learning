@@ -368,7 +368,7 @@ def test_get_skills_run_not_ready(api_client: TestClient, clean_db: Engine) -> N
     assert r.status_code == 409
 
 
-def test_report_skips_empty_service_sections(clean_db: Engine) -> None:
+def test_report_skips_service_sections(clean_db: Engine) -> None:
     m = make_mini(clean_db)
     with Session(clean_db) as s:
         root = s.get(DocNode, m.ch1).parent_id  # type: ignore[union-attr]
@@ -385,10 +385,13 @@ def test_report_skips_empty_service_sections(clean_db: Engine) -> None:
                     char_start=0,
                     char_end=10,
                     path=title,
+                    is_service=title != "Розділ 3",
                 )
             )
         s.commit()
         data = compute_report_data(s, m.run_id)
     empty = [w for w in data.warnings if "не має жодної теми" in w]
-    # Службові розділи порожні за задумом; змістовний порожній розділ — попередження.
+    # Службові розділи (позначка моделі) не дають ні рядка, ні попередження.
     assert empty == ["Розділ «Розділ 3» не має жодної теми."]
+    titles = [r.title for r in data.by_section]
+    assert "Розділ 3" in titles and "Предисловие" not in titles

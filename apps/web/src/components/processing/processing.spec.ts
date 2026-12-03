@@ -219,13 +219,11 @@ describe('BaseQuestions', () => {
     quiz: null,
   }
 
-  it('вибір мети й годин одразу емітить save із повним набором', async () => {
+  it('вибір годин одразу емітить save із повним набором', async () => {
     const w = mount(BaseQuestions, { props: { projectId: 'p1', plan } })
-    await w.findAll('[data-test=purpose]')[0].trigger('click')
-    expect(w.emitted('save')![0][0]).toEqual({ purpose: 'exam', hours_per_week: 5, deadline: null })
+    expect(w.find('[data-test=purpose]').exists()).toBe(false)
     await w.findAll('[data-test=hours]')[2].trigger('click')
-    expect(w.emitted('save')![1][0]).toEqual({
-      purpose: 'exam',
+    expect(w.emitted('save')![0][0]).toEqual({
       hours_per_week: 10,
       deadline: null,
     })
@@ -253,12 +251,7 @@ describe('BaseQuestions', () => {
     }
   })
 
-  it('режим step рендерить свою групу', () => {
-    const purpose = mount(BaseQuestions, { props: { projectId: 'p1', plan, step: 'purpose' } })
-    expect(purpose.findAll('[data-test=purpose]')).toHaveLength(4)
-    expect(purpose.find('[data-test=hours]').exists()).toBe(false)
-    expect(purpose.find('[data-test=deadline]').exists()).toBe(false)
-    expect(purpose.find('[data-test=goal-input]').exists()).toBe(false)
+  it('режим step рендерить лише темп і термін без заголовка й цілі', () => {
     // Години й термін — одна картка (ADR-0026).
     const pace = mount(BaseQuestions, { props: { projectId: 'p1', plan, step: 'pace' } })
     expect(pace.findAll('[data-test=hours]')).toHaveLength(4)

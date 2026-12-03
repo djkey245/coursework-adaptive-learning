@@ -17,6 +17,7 @@ from al.ingest.epub import read_epub
 
 PATH_SEP = " › "
 _LEADING_NUMBERING = re.compile(r"^[\d.\s]+")
+_NON_ALNUM = re.compile(r"[^\w\s]+")
 
 
 @dataclass(frozen=True)
@@ -29,6 +30,8 @@ class Section:
     level: int
     is_leaf: bool
     text: Callable[[], str]
+    # Службовий розділ дерева (позначка моделі в кроці tree); у закладок PDF/EPUB — False.
+    service: bool = False
 
 
 def step_config(cfg: RunConfig, name: str) -> StepConfig:
@@ -96,6 +99,7 @@ def _doc_node_sections(session: Session, run: PipelineRun) -> list[Section]:
                 level=node.level,
                 is_leaf=node.id not in has_children,
                 text=make_text(node.page_start, node.page_end),
+                service=node.is_service,
             )
         )
     return sections
@@ -195,17 +199,58 @@ def _epub_sections(book: Book) -> list[Section] | None:
     return sections
 
 
+def _title_key(title: str) -> str:
+    """Назва без регістру, «ё» й розділових знаків: «Часть I.» і «Часть I» — те саме."""
+    t = _NON_ALNUM.sub(" ", title.casefold().replace("ё", "е"))
+    return " ".join(t.split())
+
+
+def _technical(sec: Section, later_top: set[str], top: int) -> bool:
+    if sec.service:
+        return True
+    # Сторінку змісту дерево іноді розбирає як розділи: верхній розділ, назва якого
+    # повторюється далі в книзі, — копія зі змісту, справжній розділ іде пізніше.
+    return sec.level == top and _title_key(sec.title) in later_top
+
+
+def teaching_sections(sections: list[Section]) -> list[Section]:
+    """Розділи без службових (позначка моделі `Section.service`) і без копій зі змісту.
+
+    Відкинутий розділ іде разом із підрозділами. Якщо відкинуто б усе — список без змін.
+    """
+    top = min((s.level for s in sections), default=1)
+    seen_after: list[set[str]] = []
+    acc: set[str] = set()
+    for sec in reversed(sections):
+        seen_after.append(set(acc))
+        if sec.level == top:
+            acc.add(_title_key(sec.title))
+    seen_after.reverse()
+
+    kept: list[Section] = []
+    skip_below: int | None = None
+    for sec, later_top in zip(sections, seen_after, strict=True):
+        if skip_below is not None and sec.level > skip_below:
+            continue
+        skip_below = None
+        if _technical(sec, later_top, top):
+            skip_below = sec.level
+            continue
+        kept.append(sec)
+    return kept or sections
+
+
 def load_sections(session: Session, run: PipelineRun, book: Book) -> list[Section] | None:
     """Розділи книги в її порядку; `None` — зміст ще недоступний (`not_ready`).
 
     Спершу дерево запуску (`doc_nodes`), поки його немає — закладки PDF чи навігація EPUB.
+    Службові розділи й копії зі змісту відкинуто (`teaching_sections`).
     PDF читаємо лише через `get_toc` і текст потрібних сторінок (без повного `read_pdf`).
     """
-    from_nodes = _doc_node_sections(session, run)
-    if from_nodes:
-        return from_nodes
-    if book.format == "pdf":
-        return _pdf_sections(book)
-    if book.format == "epub":
-        return _epub_sections(book)
-    return None
+    sections = _doc_node_sections(session, run)
+    if not sections:
+        if book.format == "pdf":
+            sections = _pdf_sections(book) or []
+        elif book.format == "epub":
+            sections = _epub_sections(book) or []
+    return teaching_sections(sections) if sections else None

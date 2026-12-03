@@ -54,6 +54,20 @@ def _fake_tree_structure(prompt: str) -> BaseModel:
     return TreeStructureOut(headings=[])
 
 
+def _fake_contents_pages(prompt: str) -> BaseModel:
+    """`ContentsPagesOut` для dry_run: друкованого змісту не знайдено."""
+    from al.tree_llm import ContentsPagesOut
+
+    return ContentsPagesOut(pages=[])
+
+
+def _fake_service_nodes(prompt: str) -> BaseModel:
+    """`ServiceNodesOut` для dry_run: службових розділів не позначено."""
+    from al.tree_llm import ServiceNodesOut
+
+    return ServiceNodesOut(ids=[])
+
+
 def _default_handler(schema: type[BaseModel]) -> Callable[[str], BaseModel] | None:
     """Типова відповідь за назвою схеми; власні обробники ролей мають пріоритет."""
     from al.llm import fake_handlers as h
@@ -61,6 +75,8 @@ def _default_handler(schema: type[BaseModel]) -> Callable[[str], BaseModel] | No
     return {
         "SkillsOut": _fake_skills,
         "TreeStructureOut": _fake_tree_structure,
+        "ContentsPagesOut": _fake_contents_pages,
+        "ServiceNodesOut": _fake_service_nodes,
         "ExtractOut": h.fake_extract,
         "MentionsOut": h.fake_mentions,
         "EdgeCandidatesOut": h.fake_edge_candidates,

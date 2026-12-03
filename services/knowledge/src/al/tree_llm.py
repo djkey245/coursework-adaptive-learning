@@ -16,14 +16,23 @@ from dataclasses import dataclass
 
 from pydantic import BaseModel, Field
 
-from al.ingest.model import Line, RawDocument
+from al.ingest.model import Line, PageText, RawDocument
 
 # Кандидат — рядок, набраний хоча б на 5 % більшим шрифтом за основний текст
 # (пункти підручника історії: 12 pt при основному 10.7 pt).
 SIZE_RATIO = 1.05
 MAX_LINE_CHARS = 120
 MAX_CONTENTS_CHARS = 8000
-_CONTENTS_HEAD = re.compile(r"^\s*(зміст|contents|table of contents|содержание)\s*$", re.I | re.M)
+# Сторінки змісту визначає модель: показуємо їй стільки перших і останніх сторінок книги,
+# кожну обрізану до CONTENTS_PAGE_CHARS символів.
+CONTENTS_HEAD_PAGES = 15
+CONTENTS_TAIL_PAGES = 10
+CONTENTS_PAGE_CHARS = 1500
+# Рядок із номером сторінки наприкінці: «Глава 1 ..... 25», «Глава 1  25» або сам «25».
+_PAGE_REF = re.compile(r"(^|\s|\.{2,}|…)\d{1,4}\s*$")
+# Продовження змісту за межею показаних сторінок: щонайменше стільки рядків із номерами.
+TOC_MIN_REFS = 6
+TOC_MIN_SHARE = 0.35
 # «Р О З Д І Л 2», «В С Т У П» — літери через пробіл (розрядка).
 _SPACED = re.compile(r"\b(?:[^\W\d_] ){2,}[^\W\d_]\b")
 # Рядок, що сам починає нумерований заголовок: «2.», «3.2», «§ 7», «Chapter 3», «РОЗДІЛ 2».
@@ -57,7 +66,12 @@ class TreeStructureOut(BaseModel):
     headings: list[HeadingOut]
 
 
+class ContentsPagesOut(BaseModel):
+    pages: list[int] = Field(default_factory=list)
+
+
 StructureFn = Callable[[str], TreeStructureOut]
+ContentsFn = Callable[[str], ContentsPagesOut]
 
 
 def body_size(doc: RawDocument) -> float:
@@ -69,18 +83,76 @@ def body_size(doc: RawDocument) -> float:
     return statistics.mode(weighted) if weighted else 0.0
 
 
+def _toc_like(text: str) -> bool:
+    """Сторінка схожа на продовження змісту: багато рядків закінчуються номером сторінки."""
+    lines = [ln for ln in text.splitlines() if ln.strip()]
+    refs = sum(1 for ln in lines if _PAGE_REF.search(ln))
+    return refs >= TOC_MIN_REFS and refs >= TOC_MIN_SHARE * len(lines)
+
+
+def edge_pages(
+    doc: RawDocument, head: int = CONTENTS_HEAD_PAGES, tail: int = CONTENTS_TAIL_PAGES
+) -> list[PageText]:
+    """Перші `head` і останні `tail` сторінок книги без повторів, у порядку книги."""
+    pages = doc.pages
+    if len(pages) <= head + tail:
+        return list(pages)
+    return [*pages[:head], *pages[-tail:]]
+
+
+def render_pages(pages: list[PageText], max_chars: int = CONTENTS_PAGE_CHARS) -> str:
+    return "\n\n".join(f"=== сторінка {p.page_no} ===\n{p.text[:max_chars]}" for p in pages)
+
+
+def contents_pages(
+    doc: RawDocument, ask: ContentsFn, render_prompt: Callable[..., str]
+) -> list[int]:
+    """Сторінки друкованого змісту за рішенням моделі.
+
+    Модель бачить перші й останні сторінки книги (`edge_pages`) і називає сторінки змісту
+    будь-якою мовою й під будь-якою назвою. Номери поза показаними відкидаються. Якщо зміст
+    доходить до краю показаного вікна, він продовжується сторінками, де більшість рядків
+    закінчується номером сторінки.
+    """
+    shown = edge_pages(doc)
+    if not shown:
+        return []
+    out = ask(render_prompt(pages=render_pages(shown)))
+    allowed = {p.page_no for p in shown}
+    found = sorted({n for n in out.pages if n in allowed})
+    if not found:
+        return []
+    index = {p.page_no: i for i, p in enumerate(doc.pages)}
+    shown_nos = [p.page_no for p in shown]
+    result = list(found)
+    # Зміст довший за вікно: остання знайдена сторінка — край показаного блоку.
+    for edge in {shown_nos[min(len(shown_nos), CONTENTS_HEAD_PAGES) - 1], shown_nos[-1]}:
+        if edge not in found:
+            continue
+        i = index[edge] + 1
+        while i < len(doc.pages) and _toc_like(doc.pages[i].text):
+            result.append(doc.pages[i].page_no)
+            i += 1
+    return sorted(set(result))
+
+
 def heading_candidates(
-    doc: RawDocument, page_text_bounds: dict[int, tuple[int, int]]
+    doc: RawDocument,
+    page_text_bounds: dict[int, tuple[int, int]],
+    skip_pages: set[int] | None = None,
 ) -> list[Candidate]:
-    """Рядки, більші за основний текст, у порядку книги.
+    """Рядки, більші за основний текст, у порядку книги; сторінки `skip_pages` пропускаються.
 
     У межах сторінки кандидати впорядковано згори вниз (`Line.y`), бо потік тексту PDF
     може ставити «РОЗДІЛ 2» з верхнього поля після «§ 7». Зсув у тексті (`char_start`)
     робимо неспадним: заголовок, що стоїть вище, починається не пізніше за нижчий.
     """
     body = body_size(doc)
+    skip = skip_pages or set()
     out: list[Candidate] = []
     for page in doc.pages:
+        if page.page_no in skip:
+            continue
         cursor = page_text_bounds[page.page_no][0]
         on_page: list[tuple[float, int, Line, str, int]] = []
         for order, line in enumerate(page.lines):
@@ -131,13 +203,11 @@ def _rows(
     return [sorted(r, key=lambda t: t[2].x) for r in rows]
 
 
-def contents_text(doc: RawDocument) -> str:
-    """Текст друкованого змісту: сторінка з заголовком «Зміст» і до двох наступних."""
-    for i, page in enumerate(doc.pages):
-        if _CONTENTS_HEAD.search(page.text):
-            text = "\n".join(p.text for p in doc.pages[i : i + 3])
-            return text[:MAX_CONTENTS_CHARS]
-    return ""
+def contents_text(doc: RawDocument, pages: list[int]) -> str:
+    """Текст друкованого змісту (сторінки `pages`), до MAX_CONTENTS_CHARS."""
+    nos = set(pages)
+    text = "\n".join(p.text for p in doc.pages if p.page_no in nos)
+    return text[:MAX_CONTENTS_CHARS]
 
 
 def render_candidates(cands: list[Candidate]) -> str:
@@ -203,13 +273,70 @@ def structure_entries(
     page_text_bounds: dict[int, tuple[int, int]],
     structure_fn: StructureFn,
     render_prompt: Callable[..., str],
+    contents: list[int] | None = None,
 ) -> list[tuple[int, str, int, int]]:
-    cands = heading_candidates(doc, page_text_bounds)
+    """Заголовки книги від моделі; `contents` — сторінки друкованого змісту (`contents_pages`).
+
+    Рядки змісту часто набрано більшим шрифтом, тож без пропуску цих сторінок модель брала їх
+    за заголовки, і копія змісту ставала окремими «частинами» з нульовим обсягом.
+    """
+    toc = contents or []
+    cands = heading_candidates(doc, page_text_bounds, set(toc))
     if not cands:
         return []
     prompt = render_prompt(
         body_size=f"{body_size(doc):g}",
-        contents=contents_text(doc) or "—",
+        contents=contents_text(doc, toc) or "—",
         candidates=render_candidates(cands),
     )
     return assemble(structure_fn(prompt), cands)
+
+
+# Службові розділи: модель бачить вузли до цього рівня, підрозділи успадковують позначку.
+SERVICE_MAX_LEVEL = 2
+SERVICE_PREVIEW_CHARS = 200
+
+
+@dataclass
+class ServiceNode:
+    """Розділ дерева для рішення моделі, чи він службовий."""
+
+    id: int
+    level: int
+    path: str
+    page_start: int
+    page_end: int
+    preview: str
+
+
+class ServiceNodesOut(BaseModel):
+    ids: list[int] = Field(default_factory=list)
+
+
+ServiceFn = Callable[[str], ServiceNodesOut]
+
+
+def render_service_nodes(nodes: list[ServiceNode]) -> str:
+    def pages(n: ServiceNode) -> str:
+        return str(n.page_start) if n.page_end <= n.page_start else f"{n.page_start}–{n.page_end}"
+
+    return "\n".join(
+        f"{n.id} | {n.level} | {n.path} | {pages(n)} | "
+        + " ".join(n.preview.split())[:SERVICE_PREVIEW_CHARS]
+        for n in nodes
+    )
+
+
+def service_node_ids(
+    nodes: list[ServiceNode], ask: ServiceFn, render_prompt: Callable[..., str]
+) -> set[int]:
+    """Номери службових розділів (передмова, зміст, покажчик…) за рішенням моделі.
+
+    Без ключових слів: модель бачить шлях, сторінки й початок тексту розділу. Номери поза
+    списком відкидаються.
+    """
+    if not nodes:
+        return set()
+    out = ask(render_prompt(nodes=render_service_nodes(nodes)))
+    valid = {n.id for n in nodes}
+    return {i for i in out.ids if i in valid}

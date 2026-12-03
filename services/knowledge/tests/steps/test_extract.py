@@ -461,8 +461,8 @@ def test_extract_skips_service_sections(db_session: Session) -> None:
     ctx, chunks = _setup(db_session, num_chapters=3)
     ctx.config.steps["extract"].params.pop("max_pages", None)
     nodes = {n.id: n for n in db_session.execute(select(DocNode)).scalars()}
-    nodes[chunks[0].doc_node_id].title = "Предисловие"
-    nodes[chunks[2].doc_node_id].title = "Ответы к упражнениям"
+    nodes[chunks[0].doc_node_id].is_service = True
+    nodes[chunks[2].doc_node_id].is_service = True
     db_session.flush()
     fake_gen = FakeGenerative({"extractor": lambda _p: ExtractOut(spheres=[])})
     ctx.clients.gen = type(ctx.clients.gen)(fake_gen)  # type: ignore[call-arg]

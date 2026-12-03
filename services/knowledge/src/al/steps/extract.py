@@ -13,7 +13,6 @@ from al.llm.base import BatchPendingError, CallMeta
 from al.parallel import pmap
 from al.prompts.registry import render
 from al.quotes import MAX_SPAN_CHARS, find_quote
-from al.service_sections import is_service_title
 from al.windows import plan_windows
 
 if TYPE_CHECKING:
@@ -153,12 +152,12 @@ def run_extract(ctx: StepContext) -> dict[str, object]:
         .scalars()
         .all()
     )
-    # Службові розділи (передмова, подяки, «О книге», відповіді) — не навчальний
-    # матеріал: їхні чанки не йдуть в extract, тож і сфер з них не буде.
+    # Службові розділи (передмова, зміст, покажчик…; позначає модель у кроці tree) — не
+    # навчальний матеріал: їхні чанки не йдуть в extract, тож і сфер з них не буде.
     service_ids: set[uuid.UUID] = set()
     if step_cfg.params.get("skip_service_sections", True):
         for n in nodes:
-            if n.level >= 1 and n.id not in service_ids and is_service_title(n.title):
+            if n.level >= 1 and n.id not in service_ids and n.is_service:
                 service_ids |= _collect_subtree_node_ids(n.id, children_by_parent)
                 ctx.event("service_section_skipped", {"node_id": str(n.id), "title": n.title})
     chunks_by_node: dict[uuid.UUID, list[Chunk]] = {}

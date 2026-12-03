@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { edgePath, PH, type BoardEdge, type Point } from '@/lib/boardLayout'
+import { edgeLanes, edgePath, PH, type BoardEdge, type Point } from '@/lib/boardLayout'
 
 const props = defineProps<{
   pos: Map<string, Point>
@@ -21,13 +21,15 @@ const OVERLAY = 0.3
 const opacity = computed(() => (props.focused ? 1 : 0.35) * (props.overlay ? OVERLAY : 1))
 
 // Координати беруться з розкладки, а не з DOM: ребра не залежать від масштабу й прокрутки.
-const paths = computed(() =>
-  props.edges.flatMap((e) => {
+// Ребра тієї самої пари карток (передумова й «охоплює», зустрічні) — на різних доріжках.
+const paths = computed(() => {
+  const lanes = edgeLanes(props.edges)
+  return props.edges.flatMap((e, i) => {
     const a = props.pos.get(e.src)
     const b = props.pos.get(e.dst)
-    return a && b ? [{ ...e, d: edgePath(a, b, props.pw, PH) }] : []
-  }),
-)
+    return a && b ? [{ ...e, d: edgePath(a, b, props.pw, PH, lanes[i]) }] : []
+  })
+})
 </script>
 
 <template>
@@ -44,14 +46,16 @@ const paths = computed(() =>
         :id="`mp-arr-${k}`"
         :key="k"
         :class="`mp-arr ${k}`"
-        viewBox="0 0 10 10"
-        refX="9"
-        refY="5"
-        markerWidth="7"
-        markerHeight="7"
+        viewBox="0 0 12 12"
+        refX="10"
+        refY="6"
+        markerWidth="12"
+        markerHeight="12"
+        markerUnits="userSpaceOnUse"
         orient="auto"
       >
-        <path d="M0,1 L9,5 L0,9 z" />
+        <!-- Відкритий шеврон: розмір не залежить від товщини лінії, кінці заокруглені. -->
+        <path d="M3,2 L10,6 L3,10" />
       </marker>
     </defs>
     <path

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
-import type { Plan, Purpose } from '@/api/types'
+import type { Plan } from '@/api/types'
 import GoalForm from '@/components/GoalForm.vue'
 import { getGoalDraft, setGoalDraft } from '@/lib/drafts'
 
@@ -11,22 +11,15 @@ const props = defineProps<{
   error?: string
   /** `prefs` — зі шторки проєкту: без заголовка обробки й без чернетки цілі. */
   mode?: 'processing' | 'prefs'
-  /** Частина картки потоку: `purpose` — під ціллю, `pace` — години й термін; без заголовка обробки. */
-  step?: 'purpose' | 'pace'
+  /** Частина картки потоку: `pace` — години й термін без заголовка обробки й без цілі. */
+  step?: 'pace'
 }>()
 const emit = defineEmits<{
-  save: [patch: { purpose: Purpose | null; hours_per_week: number; deadline: string | null }]
+  save: [patch: { hours_per_week: number; deadline: string | null }]
 }>()
 
-const PURPOSES: { value: Purpose; label: string }[] = [
-  { value: 'exam', label: 'Іспит' },
-  { value: 'work', label: 'Робота' },
-  { value: 'interest', label: 'Інтерес' },
-  { value: 'other', label: 'Інше' },
-]
 const HOURS = [2, 5, 10, 15]
 
-const purpose = ref<Purpose | null>(props.plan?.purpose ?? null)
 const hours = ref<number>(props.plan?.hours_per_week ?? 5)
 const deadline = ref<string>(props.plan?.deadline ?? '')
 const goal = ref(props.mode === 'prefs' ? '' : (getGoalDraft(props.projectId) ?? ''))
@@ -38,7 +31,6 @@ watch(
   () => props.plan,
   (plan) => {
     if (!plan || touched) return
-    purpose.value = plan.purpose
     hours.value = plan.hours_per_week ?? 5
     deadline.value = plan.deadline ?? ''
     custom.value = HOURS.includes(hours.value) ? '' : String(hours.value)
@@ -48,15 +40,9 @@ watch(
 function save() {
   touched = true
   emit('save', {
-    purpose: purpose.value,
     hours_per_week: hours.value,
     deadline: deadline.value || null,
   })
-}
-
-function pickPurpose(value: Purpose) {
-  purpose.value = purpose.value === value ? null : value
-  save()
 }
 
 function pickHours(n: number) {
@@ -98,24 +84,7 @@ const today = localToday()
       Кілька коротких питань допоможуть скласти ваш шлях.
     </p>
 
-    <fieldset v-if="!step || step === 'purpose'" class="bq-field">
-      <legend>Навіщо вам ця книга?</legend>
-      <div class="bq-opts">
-        <button
-          v-for="p in PURPOSES"
-          :key="p.value"
-          class="bq-opt"
-          type="button"
-          data-test="purpose"
-          :aria-pressed="purpose === p.value"
-          @click="pickPurpose(p.value)"
-        >
-          {{ p.label }}
-        </button>
-      </div>
-    </fieldset>
-
-    <fieldset v-if="!step || step === 'pace'" class="bq-field">
+    <fieldset class="bq-field">
       <legend>Скільки годин на тиждень?</legend>
       <div class="bq-opts">
         <button
@@ -146,7 +115,7 @@ const today = localToday()
       </div>
     </fieldset>
 
-    <div v-if="!step || step === 'pace'" class="bq-field">
+    <div class="bq-field">
       <label for="bq-deadline" class="bq-legend">Є термін? <small>Необов’язково</small></label>
       <input
         id="bq-deadline"

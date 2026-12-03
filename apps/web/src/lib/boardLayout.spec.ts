@@ -4,6 +4,7 @@ import {
   OTHER_ID,
   clipToCard,
   columnCount,
+  edgeLanes,
   edgePath,
   edgesFor,
   fitTransform,
@@ -12,6 +13,7 @@ import {
   sections,
   zoomAround,
   zoomToRect,
+  type BoardEdge,
   type Layer,
 } from './boardLayout'
 
@@ -214,6 +216,64 @@ describe('геометрія ребер', () => {
     expect(d).toMatch(/^M[\d.-]+,[\d.-]+ Q[\d.-]+,[\d.-]+ [\d.-]+,[\d.-]+$/)
     const [, mx] = /Q([\d.-]+),/.exec(d)!
     expect(Number(mx)).toBeGreaterThan(150)
+  })
+})
+
+/** Числа шляху SVG: [x0, y0, ...контрольні, xEnd, yEnd]. */
+const nums = (d: string) => d.match(/-?[\d.]+/g)!.map(Number)
+
+describe('ребра між тією самою парою й сусідніми картками', () => {
+  const far = [{ x: 0, y: 0 }, { x: 400, y: 200 }] as const
+
+  it('edgeLanes: кожне ребро пари (у будь-якому напрямку) має свою доріжку', () => {
+    const edges: BoardEdge[] = [
+      { src: 'a', dst: 'b', kind: 'prerequisite' },
+      { src: 'b', dst: 'a', kind: 'encompasses' },
+      { src: 'c', dst: 'd', kind: 'prerequisite' },
+      { src: 'a', dst: 'b', kind: 'encompasses' },
+    ]
+    expect(edgeLanes(edges)).toEqual([0, 1, 0, 2])
+  })
+
+  it('зустрічні й співнапрямлені ребра різних доріжок розходяться разом зі стрілками', () => {
+    const ab0 = nums(edgePath(far[0], far[1], 196, 40, 0))
+    const ab1 = nums(edgePath(far[0], far[1], 196, 40, 1))
+    const ba1 = nums(edgePath(far[1], far[0], 196, 40, 1))
+    // Співнапрямлені ребра (наприклад, передумова й «охоплює») вигинаються в різні боки й входять у різні точки.
+    expect(ab1.slice(0, 2)).not.toEqual(ab0.slice(0, 2))
+    expect(ab1.slice(2, 4)).not.toEqual(ab0.slice(2, 4))
+    expect(ab1.slice(4, 6)).not.toEqual(ab0.slice(4, 6))
+    // Зустрічні ребра з доріжками від edgeLanes теж вигинаються в різні боки (не перекриваються).
+    expect(ba1.slice(2, 4)).not.toEqual(ab0.slice(2, 4))
+  })
+
+  it('сусіди в колонці: петля збоку, кінцевий відрізок довгий, стрілку видно', () => {
+    const d = edgePath({ x: 0, y: 0 }, { x: 0, y: 48 }, 196, 40)
+    expect(d.startsWith('M')).toBe(true)
+    expect(d).toContain(' C')
+    const n = nums(d)
+    const [x0, y0, , , c2x, c2y, x1, y1] = n
+    expect(x0).toBeGreaterThan(196) // з правого боку картки
+    expect(x1).toBeGreaterThan(196)
+    expect(Math.hypot(c2x - x1, c2y - y1)).toBeGreaterThanOrEqual(24)
+    // Друга доріжка — з іншого боку.
+    expect(nums(edgePath({ x: 0, y: 0 }, { x: 0, y: 48 }, 196, 40, 1))[0]).toBeLessThan(0)
+    // Третя доріжка — з того ж боку, що й перша, але ширший виліт і зсунуті кінці.
+    const n2 = nums(edgePath({ x: 0, y: 0 }, { x: 0, y: 48 }, 196, 40, 2))
+    expect(n2[0]).toBeGreaterThan(196)
+    expect(n2[2]).toBeGreaterThan(n[2])
+    expect(n2[1]).not.toBe(y0)
+    expect(n2[7]).not.toBe(y1)
+  })
+
+  it('сусіди в рядку: петля згори, третя доріжка ширша зі зсунутими кінцями', () => {
+    const n0 = nums(edgePath({ x: 0, y: 0 }, { x: 204, y: 0 }, 196, 40))
+    expect(n0[1]).toBeLessThan(0)
+    expect(n0[n0.length - 1]).toBeLessThan(0)
+    const n2 = nums(edgePath({ x: 0, y: 0 }, { x: 204, y: 0 }, 196, 40, 2))
+    expect(n2[3]).toBeLessThan(n0[3])
+    expect(n2[0]).not.toBe(n0[0])
+    expect(n2[6]).not.toBe(n0[6])
   })
 })
 

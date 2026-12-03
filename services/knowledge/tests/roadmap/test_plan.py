@@ -9,7 +9,7 @@ import networkx as nx
 import pytest
 
 from al.config import RoadmapParams
-from al.graph import GraphView, SphereInfo
+from al.graph import Chapter, GraphView, SphereInfo
 from al.roadmap.model import CycleError, Overrides
 from al.roadmap.plan import plan
 from al.roadmap.timing import sphere_minutes
@@ -175,14 +175,31 @@ def test_plan_groups_stages_by_chapter_and_pulls_prereqs_forward() -> None:
     assert [st.title for st in rm.stages] == ["Вступ", "Рядки", "Списки"]
 
 
-def test_plan_chapter_stage_split_gets_part_suffix() -> None:
+def test_plan_chapter_stage_split_uses_inner_sphere_titles() -> None:
     gv, (a0, a1, b0, b1, c0, c1) = _chapter_graph()
     rm = plan(gv, list(gv.spheres), Overrides(), RoadmapParams(max_stage_size=2))
     assert [st.title for st in rm.stages] == [
-        "Вступ · частина 1",
-        "Вступ · частина 2",
+        "S0, S4",
+        "S1",
         "Рядки",
         "Списки",
+    ]
+
+
+def test_plan_strips_structural_prefixes_from_stage_titles() -> None:
+    gv, (a0, a1, b0, b1, c0, c1) = _chapter_graph()
+    gv.chapters[a0] = Chapter(id=gv.chapters[a0].id, ordinal=1, title="Глава 2 Работа с ответной реакцией")
+    gv.chapters[a1] = gv.chapters[a0]
+    gv.chapters[b0] = Chapter(id=gv.chapters[b0].id, ordinal=2, title="Приложение Реорганизация кода")
+    gv.chapters[b1] = gv.chapters[b0]
+    gv.chapters[c0] = Chapter(id=gv.chapters[c0].id, ordinal=3, title="Глава 3")
+    gv.chapters[c1] = Chapter(id=gv.chapters[c1].id, ordinal=4, title="Модуль числа")
+    rm = plan(gv, list(gv.spheres), Overrides(), RoadmapParams(ordering="book"))
+    assert [st.title for st in rm.stages] == [
+        "Работа с ответной реакцией",
+        "Реорганизация кода",
+        "S4",
+        "Модуль числа",
     ]
 
 
@@ -190,7 +207,7 @@ def test_plan_without_chapters_keeps_layer_stages() -> None:
     gv, (a0, a1, b0, b1, c0, c1) = _chapter_graph()
     rm = plan(gv, list(gv.spheres), Overrides(), RoadmapParams(group_by_chapter=False))
     assert [st.sphere_ids for st in rm.stages] == [[a0, b0, b1, c0], [a1, c1]]
-    assert rm.stages[0].title == "Етап 1"
+    assert rm.stages[0].title == "S0, S2"
 
 
 def test_plan_book_ordering_breaks_stages_at_chapters() -> None:
@@ -216,6 +233,18 @@ def test_known_level_removed_from_stages() -> None:
     gv, a, b, _c = _chain_ab()
     rm = plan(gv, [b], None, RoadmapParams(), levels={a: "known"})
     assert [sid for st in rm.stages for sid in st.sphere_ids] == [b]
+
+
+def test_known_mark_stays_in_stages_when_levels_assessed() -> None:
+    """Відмітка учня лишається в етапі з позначкою, навіть коли рівні пораховано.
+
+    `mastery_levels` ставить відміченій сфері рівень `known` — це не те саме, що «знає за
+    тестом», тож зі шляху вона не випадає (інакше тема зникає після кліку «Знаю»).
+    """
+    gv, a, b, _c = _chain_ab()
+    rm = plan(gv, [b], Overrides(known={a}), RoadmapParams(), levels={a: "known"})
+    assert [sid for st in rm.stages for sid in st.sphere_ids] == [a, b]
+    assert [sid for st in rm.stages for sid in st.marks.known] == [a]
 
 
 def test_focus_outside_required_not_added() -> None:

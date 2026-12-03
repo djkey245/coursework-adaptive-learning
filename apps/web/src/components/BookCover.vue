@@ -44,6 +44,7 @@ const style = computed(() => {
   -webkit-line-clamp: 5;
   -webkit-box-orient: vertical;
   overflow: hidden;
+  overflow-wrap: anywhere;
   font: 600 calc(var(--w) * 0.13) / 1.2 var(--e-serif);
 }
 .c-cover.l {

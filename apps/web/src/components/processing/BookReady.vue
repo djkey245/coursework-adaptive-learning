@@ -90,6 +90,7 @@ const changed = computed(
 .br-title {
   color: var(--e-ink-2);
   margin: 0;
+  overflow-wrap: anywhere;
 }
 .br-mastery {
   margin: 18px 0 0;

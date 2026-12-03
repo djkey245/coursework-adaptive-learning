@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import re
 from collections.abc import Iterable, Mapping
 from uuid import UUID, uuid4
 
@@ -62,7 +63,8 @@ def plan(
     for sid in seeds:
         required.update(nx.ancestors(eff, sid))
 
-    tested_known = {sid for sid, level in lv.items() if level == "known"}
+    # `mastery_levels` ставить `known` і відміченим учнем сферам; ті лишаються в етапах.
+    tested_known = {sid for sid, level in lv.items() if level == "known"} - ov.known
     in_path = required - ov.excluded - tested_known
     done = in_path & ov.known
     sub = eff.subgraph(in_path)
@@ -209,6 +211,49 @@ def _minutes(graph: GraphView, sid: UUID, params: RoadmapParams, lv: Mapping[UUI
     return base
 
 
+_UNAMBIGUOUS_PREFIX = re.compile(
+    r"^(?:глава|розділ|раздел|підрозділ|подраздел|параграф|додаток|приложение|chapter|appendix)"
+    r"(?:\s+(?:\d+(?:\.\d+)*|[ivxlcdm]+(?=$|[\s.:;—–\-])|[a-zа-яіїєґ](?=$|[\s.:;—–\-])))?"
+    r"(?:[\s.:;—–\-]+|$)",
+    re.IGNORECASE,
+)
+_NUMBERED_PREFIX = re.compile(
+    r"^(?:частина|часть|тема|модуль|блок|урок|заняття|занятие|part|section|unit|module|lesson)"
+    r"\s+(?:\d+(?:\.\d+)*|[ivxlcdm]+(?=$|[\s.:;—–\-])|[a-zа-яіїєґ](?=$|[\s.:;—–\-]))"
+    r"(?:[\s.:;—–\-]+|$)",
+    re.IGNORECASE,
+)
+_LEADING_NUM = re.compile(r"^(?:\d+\.\d+(?:\.\d+)*|\d+[.):—–\-]|[ivxlcdm]+[.):—–\-])\s*", re.IGNORECASE)
+
+
+def _clean_stage_title(raw: str) -> str:
+    """Прибирає префікси «Глава N», «Часть I», «Розділ N», «Unit N», «Приложение» та нумерацію."""
+    t = " ".join(raw.split())
+    while t:
+        nxt = _UNAMBIGUOUS_PREFIX.sub("", t, count=1)
+        if nxt == t:
+            nxt = _NUMBERED_PREFIX.sub("", t, count=1)
+        if nxt == t:
+            nxt = _LEADING_NUM.sub("", t, count=1)
+        nxt = nxt.strip()
+        if nxt == t:
+            break
+        t = nxt
+    if not t:
+        return ""
+    return t[0].upper() + t[1:]
+
+
+def _spheres_title(graph: GraphView, ids: list[UUID], limit: int = 2) -> str:
+    """Назва етапу з перших 1–2 тем усередині, коли розділ порізано або без змістовної назви."""
+    names = [
+        graph.spheres[sid].name.strip()
+        for sid in ids
+        if sid in graph.spheres and graph.spheres[sid].name.strip()
+    ]
+    return ", ".join(names[:limit])
+
+
 def _make_stages(
     graph: GraphView,
     groups: list[tuple[int | None, list[UUID]]],
@@ -216,7 +261,7 @@ def _make_stages(
     lv: Mapping[UUID, Level],
     done: set[UUID],
 ) -> list[Stage]:
-    """Ділить групи на етапи по max_stage_size; етап групи-розділу отримує назву розділу.
+    """Ділить групи на етапи по max_stage_size; назва етапу — змістовна, без «Глава N» чи «частина N».
 
     Сфери з `done` (учень знає) стоять у своєму етапі, але не додають хвилин.
     """
@@ -225,15 +270,17 @@ def _make_stages(
     stages: list[Stage] = []
     for key, ids in groups:
         parts = [ids[i : i + max_size] for i in range(0, len(ids), max_size)]
+        raw_base = titles.get(key) if key is not None else None
+        clean_base = _clean_stage_title(raw_base) if raw_base else ""
         for n, chunk_ids in enumerate(parts, start=1):
             idx = len(stages)
-            base = titles.get(key) if key is not None else None
-            if base is None:
-                title = f"Етап {idx + 1}"
-            elif len(parts) > 1:
-                title = f"{base} · частина {n}"
+            inner = _spheres_title(graph, chunk_ids)
+            if len(parts) > 1:
+                title = inner or (f"{clean_base} · частина {n}" if clean_base else f"Етап {idx + 1}")
+            elif clean_base:
+                title = clean_base
             else:
-                title = base
+                title = inner or f"Етап {idx + 1}"
             stages.append(
                 Stage(
                     index=idx,

@@ -252,7 +252,7 @@ function onSearchKey(e: KeyboardEvent) {
   stroke-width: 2.5;
 }
 .mp-edge.prerequisite {
-  stroke: var(--e-ink-2);
+  stroke: var(--e-prereq);
 }
 .mp-edge.encompasses {
   stroke: var(--e-acc);
@@ -262,13 +262,16 @@ function onSearchKey(e: KeyboardEvent) {
   stroke-dasharray: 4 5;
 }
 .mp-arr path {
-  stroke: none;
+  fill: none;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 .mp-arr.prerequisite path {
-  fill: var(--e-ink-2);
+  stroke: var(--e-prereq);
 }
 .mp-arr.encompasses path {
-  fill: var(--e-acc);
+  stroke: var(--e-acc);
 }
 .mp-sec {
   position: absolute;
@@ -495,6 +498,9 @@ function onSearchKey(e: KeyboardEvent) {
   width: 18px;
   height: 0;
   border-top: 2px solid currentColor;
+}
+.mp-chip[data-l='prerequisite'] i {
+  color: var(--e-prereq);
 }
 .mp-chip[data-l='encompasses'] i {
   color: var(--e-acc);

@@ -26,7 +26,6 @@ from al.db.models import (
     ValidationEvent,
 )
 from al.graph import GraphView, load_graph
-from al.service_sections import is_service_title
 from al.views import Funnel, ReportData, SectionRow
 
 TEMPLATES_DIR = Path(__file__).resolve().parent / "templates"
@@ -279,7 +278,9 @@ def compute_report_data(
     sphere_section = {s.id: section_of(s.doc_node_id) for s in spheres}
     rows: list[SectionRow] = []
     warnings: list[str] = []
-    for n in (n for n in nodes if n.level == 1):
+    # Службові розділи (передмова, зміст, покажчик…) — не навчальний матеріал: без рядка й
+    # без попередження «не має жодної теми».
+    for n in (n for n in nodes if n.level == 1 and not n.is_service):
         ids = {sid for sid, sec in sphere_section.items() if sec == n.id}
         units = sum(gv.spheres[i].unit_count for i in ids)
         links = sum(1 for u, v in gv.prereq.edges() if u in ids or v in ids)
@@ -294,8 +295,7 @@ def compute_report_data(
                 links=links,
             )
         )
-        # Службові розділи (передмова, подяки, відповіді…) порожні за задумом — не попередження.
-        if not ids and not is_service_title(n.title):
+        if not ids:
             warnings.append(f"Розділ «{n.title}» не має жодної теми.")
 
     thin = sorted((s for s in spheres if s.unit_count == 0), key=lambda s: s.book_order)

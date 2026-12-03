@@ -70,7 +70,8 @@ watch(() => [props.project.id, ready.value, props.project.plan.has_roadmap], loa
 <style>
 .c-hero {
   display: grid;
-  grid-template-columns: auto 1fr;
+  /* minmax(0, …): довга назва без пробілів не розпирає картку ширше за екран. */
+  grid-template-columns: auto minmax(0, 1fr);
   gap: 28px;
   align-items: center;
   padding: 28px;
@@ -86,6 +87,11 @@ watch(() => [props.project.id, ready.value, props.project.plan.has_roadmap], loa
   font: 600 28px/1.2 var(--e-serif);
   margin: 4px 0 14px;
   text-wrap: balance;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 .c-hero .next {
   margin: 0 0 18px;

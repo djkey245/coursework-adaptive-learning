@@ -12,7 +12,16 @@ from al.llm.base import CallMeta
 from al.prompts.registry import render
 from al.steps.ingest import read_document
 from al.tree import TreeNode, build_tree
-from al.tree_llm import TreeStructureOut, structure_entries
+from al.tree_llm import (
+    SERVICE_MAX_LEVEL,
+    ContentsPagesOut,
+    ServiceNode,
+    ServiceNodesOut,
+    TreeStructureOut,
+    contents_pages,
+    service_node_ids,
+    structure_entries,
+)
 
 if TYPE_CHECKING:
     from al.pipeline import StepContext
@@ -45,8 +54,24 @@ def run_tree(ctx: StepContext) -> dict[str, object]:
                 thinking=params.get("structure_thinking", step_cfg.thinking),
             )
 
+        # Сторінки друкованого змісту визначає модель за першими й останніми сторінками книги.
+        contents_prompt = str(params.get("contents_prompt", "tree_contents@v1"))
+        contents_meta = CallMeta(step="tree", role="tree_contents", prompt=contents_prompt)
+
+        def _ask_contents(prompt_text: str) -> ContentsPagesOut:
+            return ctx.clients.gen.generate(
+                prompt_text,
+                ContentsPagesOut,
+                model=step_cfg.model,
+                meta=contents_meta,
+                thinking=params.get("structure_thinking", step_cfg.thinking),
+            )
+
         def structure(d, bounds):  # type: ignore[no-untyped-def]
-            return structure_entries(d, bounds, _ask, lambda **v: render(structure_prompt, **v))
+            toc = contents_pages(d, _ask_contents, lambda **v: render(contents_prompt, **v))
+            return structure_entries(
+                d, bounds, _ask, lambda **v: render(structure_prompt, **v), contents=toc
+            )
 
     result = build_tree(
         doc,
@@ -87,6 +112,10 @@ def run_tree(ctx: StepContext) -> dict[str, object]:
             _insert(child, db_node.id, parts)
 
     _insert(result.root, None, [])
+
+    service = 0
+    if params.get("service_sections", True):
+        service = _mark_service(ctx, created_nodes, result.full_text)
 
     summarized = 0
     if do_summaries:
@@ -133,5 +162,48 @@ def run_tree(ctx: StepContext) -> dict[str, object]:
     return {
         "strategy": result.strategy,
         "nodes": len(created_nodes),
+        "service_nodes": service,
         "summarized": summarized,
     }
+
+
+def _mark_service(ctx: StepContext, created: list[tuple[DocNode, TreeNode]], full_text: str) -> int:
+    """Позначає службові розділи (рішення моделі) і всі їхні підрозділи; повертає кількість."""
+    step_cfg = ctx.config.steps["tree"]
+    prompt_ref = str(step_cfg.params.get("service_prompt", "tree_service@v1"))
+    meta = CallMeta(step="tree", role="tree_service", prompt=prompt_ref)
+    root_prefix = len(created[0][0].path) + len(" > ") if created else 0
+    nodes = [
+        ServiceNode(
+            id=i,
+            level=db.level,
+            path=db.path[root_prefix:].replace(" > ", " › "),
+            page_start=db.page_start,
+            page_end=db.page_end,
+            preview=full_text[tree.char_start : tree.char_end][:400],
+        )
+        for i, (db, tree) in enumerate(created)
+        if 1 <= db.level <= SERVICE_MAX_LEVEL
+    ]
+
+    def ask(prompt_text: str) -> ServiceNodesOut:
+        return ctx.clients.gen.generate(
+            prompt_text,
+            ServiceNodesOut,
+            model=step_cfg.model,
+            meta=meta,
+            thinking=step_cfg.params.get("structure_thinking", step_cfg.thinking),
+        )
+
+    flagged = service_node_ids(nodes, ask, lambda **v: render(prompt_ref, **v))
+    marked: set[object] = set()
+    # Вузли вставлено в прямому порядку обходу: батько завжди перед дітьми.
+    for i, (db, _tree) in enumerate(created):
+        if i in flagged or db.parent_id in marked:
+            db.is_service = True
+            marked.add(db.id)
+    ctx.session.flush()
+    for db, _tree in created:
+        if db.is_service:
+            ctx.event("service_section", {"node_id": str(db.id), "title": db.title})
+    return len(marked)

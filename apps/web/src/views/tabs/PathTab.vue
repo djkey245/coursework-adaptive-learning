@@ -81,8 +81,30 @@ function clearSkill() {
 </script>
 
 <template>
-  <div v-if="!store.roadmap || !store.graph" class="e-col" role="status" data-test="path-loading">
-    Завантажую шлях…
+  <div
+    v-if="!store.roadmap || !store.graph"
+    class="e-col pt-load"
+    role="status"
+    aria-live="polite"
+    data-test="path-loading"
+  >
+    <p class="pt-load-msg"><i />Складаю ваш шлях…</p>
+    <div class="pt-sk-next" aria-hidden="true">
+      <span class="pt-sk-bar w25" />
+      <span class="pt-sk-bar w70 tall" />
+      <span class="pt-sk-bar w90" />
+      <span class="pt-sk-bar w60" />
+      <span class="pt-sk-btn" />
+    </div>
+    <div class="pt-sk-list" aria-hidden="true">
+      <div v-for="i in 4" :key="i" class="pt-sk-row">
+        <span class="pt-sk-dot" />
+        <div class="pt-sk-col">
+          <span class="pt-sk-bar w65" />
+          <span class="pt-sk-bar w35 sm" />
+        </div>
+      </div>
+    </div>
   </div>
   <div v-else class="e-col" data-test="tab-path">
     <div v-if="skill" class="pt-chip" data-test="skill-chip">
@@ -226,5 +248,131 @@ function clearSkill() {
   color: var(--e-ink-2);
   text-align: left;
   font: 500 16px/1.35 var(--e-serif);
+}
+.pt-load {
+  display: grid;
+  gap: 20px;
+}
+.pt-load-msg {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  color: var(--e-ink-2);
+  font-size: 15px;
+}
+.pt-load-msg i {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 2px var(--e-acc);
+  animation: pt-pulse 1.2s var(--e-ease) infinite;
+}
+.pt-sk-next {
+  display: grid;
+  gap: 12px;
+  padding: 24px;
+  border-radius: 20px;
+  background: var(--e-card);
+  box-shadow: 0 0 0 1px var(--e-line);
+}
+.pt-sk-list {
+  display: grid;
+  gap: 12px;
+  margin-top: 8px;
+}
+.pt-sk-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 4px;
+  border-top: 1px solid var(--e-line);
+}
+.pt-sk-row:first-child {
+  border-top: 0;
+}
+.pt-sk-col {
+  flex: 1;
+  display: grid;
+  gap: 8px;
+}
+.pt-sk-dot,
+.pt-sk-bar,
+.pt-sk-btn {
+  display: block;
+  background: linear-gradient(
+      100deg,
+      transparent 20%,
+      color-mix(in srgb, var(--e-ink) 8%, transparent) 40%,
+      transparent 60%
+    )
+    var(--e-line);
+  background-size: 220% 100%;
+  animation: pt-shine 1.6s linear infinite;
+}
+.pt-sk-dot {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+}
+.pt-sk-bar {
+  height: 14px;
+  border-radius: 8px;
+}
+.pt-sk-bar.tall {
+  height: 24px;
+  margin: 2px 0 4px;
+}
+.pt-sk-bar.sm {
+  height: 11px;
+}
+.pt-sk-bar.w25 {
+  width: 25%;
+}
+.pt-sk-bar.w35 {
+  width: 35%;
+}
+.pt-sk-bar.w60 {
+  width: 60%;
+}
+.pt-sk-bar.w65 {
+  width: 65%;
+}
+.pt-sk-bar.w70 {
+  width: 70%;
+}
+.pt-sk-bar.w90 {
+  width: 90%;
+}
+.pt-sk-btn {
+  width: 148px;
+  height: 44px;
+  margin-top: 8px;
+  border-radius: 12px;
+}
+@keyframes pt-shine {
+  from {
+    background-position: 120% 0;
+  }
+  to {
+    background-position: -100% 0;
+  }
+}
+@keyframes pt-pulse {
+  50% {
+    box-shadow:
+      inset 0 0 0 2px var(--e-acc),
+      0 0 0 5px color-mix(in srgb, var(--e-acc) 22%, transparent);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pt-load-msg i,
+  .pt-sk-dot,
+  .pt-sk-bar,
+  .pt-sk-btn {
+    animation: none;
+  }
 }
 </style>

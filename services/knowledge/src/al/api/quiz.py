@@ -24,7 +24,7 @@ from al.quiz.topic import SphereNotFound, TopicQuestion, make_topic_quiz
 
 router = APIRouter(prefix="/runs/{run_id}", tags=["quiz"])
 
-RETRY_AFTER_SECONDS = 15
+RETRY_AFTER_SECONDS = 3
 MSG_RUN_FAILED = "Обробка книги завершилась помилкою."
 MSG_UNAVAILABLE = "Не вдалося скласти питання за змістом книги."
 

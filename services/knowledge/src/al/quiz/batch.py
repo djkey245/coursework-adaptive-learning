@@ -136,9 +136,12 @@ def _pick_sections(
         thinking=step.thinking,
     )
     by_anchor = {s.anchor: (s, t) for s, t in cands}
+    # Модель іноді обрізає префікс `node:` і повертає голий UUID вузла.
+    by_bare = {s.anchor.removeprefix("node:"): (s, t) for s, t in cands if s.anchor.startswith("node:")}
     chosen: list[tuple[Section, str]] = []
     for anchor in out.anchors:
-        item = by_anchor.get(anchor.strip())
+        key = anchor.strip()
+        item = by_anchor.get(key) or by_bare.get(key)
         if item is not None and item not in chosen:
             chosen.append(item)
     # Модель повернула менше, ніж треба, чи вигадала якорі — добираємо з решти за порядком книги.
@@ -224,10 +227,19 @@ def _generate(
         meta=CallMeta(step="quiz_generate", role="quiz_question_writer", prompt=step.prompt),
         thinking=step.thinking,
     )
+    # Модель часто повторює в `anchor` шлях розділу із заголовка фрагмента або обрізає `node:`.
+    by_path = {" ".join(s.path.split()): s.anchor for s, _ in fragments.values()}
+    by_bare = {
+        s.anchor.removeprefix("node:"): s.anchor
+        for s, _ in fragments.values()
+        if s.anchor.startswith("node:")
+    }
     result: list[QuizQuestion] = []
     seen: set[str] = set()
     for item in out.items:
         anchor = item.anchor.strip()
+        if anchor not in fragments:
+            anchor = by_bare.get(anchor) or by_path.get(" ".join(anchor.split()), anchor)
         frag = fragments.get(anchor)
         if frag is None or anchor in seen or not item.stem.strip():
             continue

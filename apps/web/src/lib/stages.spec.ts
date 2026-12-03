@@ -18,9 +18,30 @@ function graph(): Graph {
       { id: 'p3', level: 3, page_start: 41, page_end: 50, parent_id: 'p2', title: '  ' },
     ],
     spheres: [
-      { id: 's1', name: 'A', description: '', book_order: 1, doc_node_id: 'p1', unit_count: 1 },
-      { id: 's2', name: 'B', description: '', book_order: 2, doc_node_id: 'p3', unit_count: 1 },
-      { id: 's3', name: 'C', description: '', book_order: 3, doc_node_id: null, unit_count: 1 },
+      {
+        id: 's1',
+        name: 'Адаптація параметра',
+        description: '',
+        book_order: 1,
+        doc_node_id: 'p1',
+        unit_count: 1,
+      },
+      {
+        id: 's2',
+        name: 'Витягування властивості',
+        description: '',
+        book_order: 2,
+        doc_node_id: 'p3',
+        unit_count: 1,
+      },
+      {
+        id: 's3',
+        name: 'Реорганізація коду',
+        description: '',
+        book_order: 3,
+        doc_node_id: null,
+        unit_count: 1,
+      },
     ],
     units: [],
     edges: [],
@@ -54,11 +75,46 @@ describe('stageTitles', () => {
     expect(stageTitles([st(0, ['s2'])], graph())).toEqual(['Функції'])
   })
 
-  it('без вузла дерева → «Етап N»', () => {
-    expect(stageTitles([st(0, ['s3']), st(1, [])], graph())).toEqual(['Етап 1', 'Етап 2'])
+  it('без вузла дерева → бере назву теми всередині або «Етап N»', () => {
+    expect(stageTitles([st(0, ['s3']), st(1, [])], graph())).toEqual([
+      'Реорганізація коду',
+      'Етап 2',
+    ])
   })
 
-  it('однакові сусіди отримують «частина N»', () => {
+  it('прибирає «Глава N», «Unit N», «Приложение» та не чіпає змістовні слова типу «Модуль числа»', () => {
+    expect(
+      stageTitles(
+        [
+          st(0, ['s1'], 'Глава 2 Работа с ответной реакцией'),
+          st(1, ['s2'], 'Unit 3: Loops and conditions'),
+          st(2, ['s3'], 'Приложение Реорганизация кода'),
+          st(3, ['s1'], 'Модуль числа'),
+          st(4, ['s2'], 'Глава 25'),
+        ],
+        graph(),
+      ),
+    ).toEqual([
+      'Работа с ответной реакцией',
+      'Loops and conditions',
+      'Реорганизация кода',
+      'Модуль числа',
+      'Функції',
+    ])
+  })
+
+  it('розбиті сусіди з різними темами беруть назви тем усередині без «частина N»', () => {
+    const titles = stageTitles(
+      [
+        st(0, ['s1'], 'Глава 25 Способы разрыва зависимостей · частина 1'),
+        st(1, ['s2', 's3'], 'Глава 25 Способы разрыва зависимостей · частина 2'),
+      ],
+      graph(),
+    )
+    expect(titles).toEqual(['Адаптація параметра', 'Витягування властивості, Реорганізація коду'])
+  })
+
+  it('однакові сусіди з однаковими темами отримують «частина N» як запасний варіант', () => {
     const titles = stageTitles(
       [st(0, ['s1']), st(1, ['s1']), st(2, ['s2']), st(3, ['s1'])],
       graph(),

@@ -148,7 +148,7 @@ def test_batch_not_ready_without_bookmarks(env: Env) -> None:
     rid = _run(env, toc=False)
     res = _post(env, rid)
     assert res.status_code == 200
-    assert res.json() == {"status": "not_ready", "retry_after": 15}
+    assert res.json() == {"status": "not_ready", "retry_after": 3}
 
 
 def test_batch_failed_run_409(env: Env) -> None:

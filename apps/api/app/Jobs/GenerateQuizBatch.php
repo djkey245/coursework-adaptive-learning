@@ -54,8 +54,21 @@ class GenerateQuizBatch implements ShouldBeUniqueUntilProcessing, ShouldQueue
             return;
         }
         $state = QuizState::from($plan);
-        // Додаткові питання понад обов'язкові — лише поки книга обробляється (ADR-0026).
+        // Питання добираються лише поки книга обробляється; після `done` закінчуємо тими, що вже є.
         $processing = $plan->project->book->status !== 'done';
+        if (! $processing) {
+            if (! $state->finished() && in_array($state->status(), ['generating', 'not_ready'], true)) {
+                $this->update($plan->goal, function (QuizState $s) {
+                    if ($s->unansweredCount() === 0) {
+                        $s->finish();
+                    }
+
+                    return $s->setStatus('ready');
+                });
+            }
+
+            return;
+        }
         if ($state->finished() || ! $state->needsBatch(processing: $processing)) {
             return;
         }

@@ -66,7 +66,7 @@ class ProjectController extends Controller
         $project = DB::transaction(function () use ($request, $file, $title, $run, $progress) {
             $project = Project::create([
                 'user_id' => $request->user()->id,
-                'title' => $title ?: pathinfo($file->getClientOriginalName(), PATHINFO_FILENAME),
+                'title' => $title ?: self::titleFromFileName($file->getClientOriginalName()),
             ]);
             $project->book()->create([
                 'run_id' => $run['run_id'],
@@ -148,5 +148,14 @@ class ProjectController extends Controller
             [],
             409,
         );
+    }
+
+    /** Назва з імені файлу: `_` — це пробіли, зайві пробіли стискаються. */
+    private static function titleFromFileName(string $name): string
+    {
+        $base = str_replace('_', ' ', pathinfo($name, PATHINFO_FILENAME));
+        $title = trim((string) preg_replace('/\s+/u', ' ', $base));
+
+        return $title !== '' ? $title : 'Книга';
     }
 }

@@ -98,13 +98,12 @@ beforeEach(() => {
 afterEach(() => useProject().close())
 
 describe('OnboardingFlow', () => {
-  it('порядок карток: ціль із метою → темп → самооцінка → розділи → питання', async () => {
+  it('порядок карток: ціль → темп → самооцінка → розділи → питання', async () => {
     const { w } = await setup(plan())
     vi.spyOn(api.plan, 'put').mockResolvedValue(plan({ goal: 'Основи', quiz: quiz() }))
     vi.spyOn(api.plan, 'chapters').mockResolvedValue({ status: 'ok', chapters: [] })
     const goalCard = w.get('[data-test=card-goal]')
-    // Мета — на тій самій картці, що й ціль.
-    expect(goalCard.findAll('[data-test=purpose]')).toHaveLength(4)
+    expect(goalCard.find('[data-test=purpose]').exists()).toBe(false)
     await w.get('[data-test=goal-input]').setValue('Основи')
     await w.get('[data-test=next]').trigger('click')
     await flushPromises()
@@ -120,14 +119,6 @@ describe('OnboardingFlow', () => {
     await flushPromises()
     expect(w.find('[data-test=quiz-question]').exists()).toBe(true)
     expect(w.text()).toContain('Що таке змінна?')
-  })
-
-  it('вибір мети на картці цілі зберігається через savePrefs', async () => {
-    const { w } = await setup(plan())
-    const put = vi.spyOn(api.plan, 'put').mockResolvedValue(plan({ purpose: 'exam' }))
-    await w.findAll('[data-test=purpose]')[0].trigger('click')
-    await flushPromises()
-    expect(put).toHaveBeenCalledWith('p1', { purpose: 'exam', hours_per_week: 5, deadline: null })
   })
 
   it('перезавантаження з ціллю без тесту веде на темп', async () => {
@@ -291,11 +282,13 @@ describe('OnboardingFlow', () => {
     expect(store.screen).toBe('tabs')
   })
 
-  it('книгу оброблено до 5 обов’язкових: тест триває', async () => {
+  it('книгу оброблено до 5 обов’язкових: поточне питання доповідаємо й завершуємо тест', async () => {
     const { w, store } = await setup(
       plan({ goal: 'g', quiz: quiz({ required: 5, answered: answered(1) }) }),
     )
-    const finish = vi.spyOn(api.quiz, 'finish')
+    const finish = vi
+      .spyOn(api.quiz, 'finish')
+      .mockResolvedValue(quiz({ finished: true, current: null }))
     store.project!.book.status = 'done'
     await flushPromises()
     vi.spyOn(api.quiz, 'answer').mockResolvedValue({
@@ -309,10 +302,11 @@ describe('OnboardingFlow', () => {
     })
     await w.findAll('[data-test=option]')[0].trigger('click')
     await flushPromises()
-    expect(w.get('[data-test=next]').text()).toBe('Далі')
+    expect(w.get('[data-test=next]').text()).toBe('До шляху')
     await w.get('[data-test=next]').trigger('click')
-    expect(w.text()).toContain('Третє питання?')
-    expect(finish).not.toHaveBeenCalled()
+    await flushPromises()
+    expect(finish).toHaveBeenCalled()
+    expect(store.screen).toBe('tabs')
   })
 
   it('книгу оброблено, обов’язкові пройдено, а питання на екрані немає: тест завершується сам', async () => {
@@ -387,5 +381,24 @@ describe('OnboardingFlow', () => {
       plan({ goal: 'g', quiz: quiz({ status: 'unavailable', current: null }) }),
     )
     expect(w.find('[data-test=card-wait]').exists()).toBe(true)
+  })
+
+  it('на заглушці «Добираю питання…» опитує сервер кожні 4 секунди', async () => {
+    vi.useFakeTimers()
+    try {
+      const getQuiz = vi
+        .spyOn(api.quiz, 'get')
+        .mockResolvedValue(quiz({ status: 'generating', current: null }))
+      const { w } = await setup(
+        plan({ goal: 'g', quiz: quiz({ status: 'generating', current: null }) }),
+      )
+      expect(w.find('[data-test=quiz-stub]').exists()).toBe(true)
+      const callsBefore = getQuiz.mock.calls.length
+      await vi.advanceTimersByTimeAsync(4000)
+      await flushPromises()
+      expect(getQuiz.mock.calls.length).toBeGreaterThan(callsBefore)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
